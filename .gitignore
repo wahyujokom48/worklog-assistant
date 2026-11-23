@@ -1,0 +1,31 @@
+# Python cache & compiled files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual Environment
+venv/
+.venv/
+env/
+ENV/
+
+# Environment Variables & Secrets (CRITICAL: Do not commit real tokens!)
+.env
+.env.local
+.env.*.local
+
+# Database & Local User Data Storage
+data/worklog.db
+data/*.db
+data/storage/*
+!data/storage/.gitkeep
+
+# Operating System & IDE artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/

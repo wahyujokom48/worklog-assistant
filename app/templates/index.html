@@ -1,0 +1,1768 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WorkLog & Evidence Assistant (Multi-User)</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50: '#eff6ff',
+              100: '#dbeafe',
+              500: '#3b82f6',
+              600: '#2563eb',
+              700: '#1d4ed8',
+              800: '#1e40af',
+              900: '#1e3a8a',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #f1f5f9; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans min-h-screen flex flex-col">
+
+  <!-- Top Navigation Header -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <div class="flex items-center space-x-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-700 to-indigo-500 flex items-center justify-center text-white shadow-md shadow-blue-500/20">
+          <i data-lucide="briefcase-check" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold text-slate-900 leading-tight">WorkLog Assistant</h1>
+          <p class="text-xs text-slate-500">Multi-User • Google Drive & Sheets Backup</p>
+        </div>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <nav class="flex items-center space-x-1 sm:space-x-2">
+        <button onclick="switchTab('daily')" id="tab-btn-daily" class="tab-btn px-3.5 py-2 rounded-lg text-sm font-medium transition-colors flex items-center space-x-2 bg-blue-50 text-blue-700">
+          <i data-lucide="clipboard-list" class="w-4 h-4"></i>
+          <span>Laporan Harian</span>
+        </button>
+        <button onclick="switchTab('tasks')" id="tab-btn-tasks" class="tab-btn px-3.5 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 transition-colors flex items-center space-x-2">
+          <i data-lucide="check-square" class="w-4 h-4"></i>
+          <span>Tugas & Deadline</span>
+          <span id="badge-active-tasks" class="hidden ml-1 px-1.5 py-0.5 text-xs bg-red-100 text-red-600 font-semibold rounded-full">0</span>
+        </button>
+        <button onclick="switchTab('settings')" id="tab-btn-settings" class="tab-btn px-3.5 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 transition-colors flex items-center space-x-2">
+          <i data-lucide="cloud-cog" class="w-4 h-4"></i>
+          <span>Bot & Google Cloud</span>
+          <span id="bot-indicator" class="w-2 h-2 rounded-full bg-slate-300"></span>
+          <span id="google-indicator" class="w-2 h-2 rounded-full bg-slate-300" title="Google Sheets & Drive"></span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full">
+
+    <!-- Notification Banner -->
+    <div id="toast-banner" class="hidden mb-4 p-4 rounded-xl border flex items-center justify-between transition-all duration-300 shadow-sm">
+      <div class="flex items-center space-x-3">
+        <i id="toast-icon" data-lucide="info" class="w-5 h-5"></i>
+        <span id="toast-message" class="text-sm font-medium"></span>
+      </div>
+      <button onclick="hideToast()" class="text-slate-400 hover:text-slate-600">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+    </div>
+
+    <!-- ==================== TAB 1: LAPORAN HARIAN ==================== -->
+    <div id="tab-daily" class="tab-content space-y-6">
+      
+      <!-- Date Bar, User Selector, & Quick Actions -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+        
+        <!-- Date & User Filters -->
+        <div class="flex flex-wrap items-center gap-3">
+          <div class="flex items-center space-x-2">
+            <button onclick="changeDate(-1)" class="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600 transition" title="Hari Sebelumnya">
+              <i data-lucide="chevron-left" class="w-5 h-5"></i>
+            </button>
+            
+            <div>
+              <div class="flex items-center space-x-2">
+                <input type="date" id="selected-date" onchange="loadDailyLogs()" class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm font-medium text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                <button onclick="resetToToday()" class="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-2.5 py-1.5 rounded-md transition">Hari Ini</button>
+              </div>
+              <p id="label-date-formatted" class="text-xs text-slate-500 mt-1 font-medium"></p>
+            </div>
+
+            <button onclick="changeDate(1)" class="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600 transition" title="Hari Selanjutnya">
+              <i data-lucide="chevron-right" class="w-5 h-5"></i>
+            </button>
+          </div>
+
+          <!-- Multi-User Filter Dropdown -->
+          <div class="flex items-center space-x-2 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl">
+            <i data-lucide="user-check" class="w-4 h-4 text-blue-600"></i>
+            <span class="text-xs font-semibold text-slate-600">Filter Pegawai:</span>
+            <select id="user-filter" onchange="onUserFilterChange()" class="bg-transparent text-xs font-bold text-blue-700 focus:outline-none cursor-pointer">
+              <option value="">Semua Pegawai (Admin)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Action Export Buttons -->
+        <div class="flex flex-wrap items-center gap-2">
+          <button onclick="openCopyModal()" class="inline-flex items-center space-x-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-4 py-2 rounded-xl transition shadow-sm">
+            <i data-lucide="copy" class="w-4 h-4"></i>
+            <span>Salin Rekap Teks</span>
+          </button>
+
+          <button onclick="downloadExcel()" class="inline-flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium px-3.5 py-2 rounded-xl transition shadow-sm" title="Unduh Berkas Excel">
+            <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+            <span>Excel (.xlsx)</span>
+          </button>
+
+          <button onclick="downloadZip()" class="inline-flex items-center space-x-2 bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium px-3.5 py-2 rounded-xl transition shadow-sm" title="Unduh ZIP Semua Bukti & Rekap">
+            <i data-lucide="archive" class="w-4 h-4"></i>
+            <span>Unduh ZIP</span>
+          </button>
+
+          <button onclick="openLocalFolder()" class="inline-flex items-center space-x-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium px-3.5 py-2 rounded-xl transition border border-slate-200" title="Buka Folder di Laptop Anda">
+            <i data-lucide="folder-open" class="w-4 h-4 text-slate-600"></i>
+            <span class="hidden sm:inline">Buka Folder</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Quick Metrics Grid -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 flex items-center space-x-4 shadow-sm">
+          <div class="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+            <i data-lucide="list-todo" class="w-6 h-6"></i>
+          </div>
+          <div>
+            <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Aktivitas Hari Ini</p>
+            <p id="stat-daily-logs" class="text-2xl font-bold text-slate-900">0</p>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 flex items-center space-x-4 shadow-sm">
+          <div class="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+            <i data-lucide="paperclip" class="w-6 h-6"></i>
+          </div>
+          <div>
+            <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Bukti Dukung Tersimpan</p>
+            <p id="stat-daily-evidences" class="text-2xl font-bold text-slate-900">0 File</p>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 flex items-center space-x-4 shadow-sm">
+          <div class="w-12 h-12 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
+            <i data-lucide="users" class="w-6 h-6"></i>
+          </div>
+          <div>
+            <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Pegawai Terdaftar</p>
+            <p id="stat-total-users" class="text-2xl font-bold text-slate-900">0 Orang</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Two-Column Layout: Add Log & Evidence Upload (Left) + List of Activities (Right) -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        
+        <!-- Left Panel: Input Form & Upload (5 Cols) -->
+        <div class="lg:col-span-5 space-y-6">
+          
+          <!-- Add Activity Form -->
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <div class="flex items-center space-x-2.5 mb-4">
+              <i data-lucide="plus-circle" class="w-5 h-5 text-blue-600"></i>
+              <h3 class="font-bold text-slate-800">Tambah Uraian Kegiatan</h3>
+            </div>
+            
+            <form id="form-add-worklog" onsubmit="submitWorklog(event)" class="space-y-3.5">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Pegawai / Pemilik Catatan</label>
+                <select id="log-user-name" class="w-full text-sm border border-slate-300 rounded-xl p-2.5 focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white font-medium text-slate-800">
+                  <option value="Umum">Umum</option>
+                </select>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Uraian Aktivitas / Pekerjaan <span class="text-red-500">*</span></label>
+                <textarea id="log-activity" required rows="2" placeholder="Contoh: Verifikasi berkas SPJ perjalanan dinas luar kota..." class="w-full text-sm border border-slate-300 rounded-xl p-2.5 focus:ring-2 focus:ring-blue-500 focus:outline-none"></textarea>
+              </div>
+
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">Jam Mulai</label>
+                  <input type="time" id="log-start-time" class="w-full text-sm border border-slate-300 rounded-xl p-2 focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">Jam Selesai</label>
+                  <input type="time" id="log-end-time" class="w-full text-sm border border-slate-300 rounded-xl p-2 focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Output / Hasil Pekerjaan</label>
+                <input type="text" id="log-output" placeholder="Contoh: 1 berkas Berita Acara verifikasi lengkap ttd" class="w-full text-sm border border-slate-300 rounded-xl p-2.5 focus:ring-2 focus:ring-blue-500 focus:outline-none">
+              </div>
+
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">Pemberi Tugas / Asal</label>
+                  <input type="text" id="log-assigned-by" placeholder="Contoh: Kabid Keuangan" class="w-full text-sm border border-slate-300 rounded-xl p-2 focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">Status Ketercapaian</label>
+                  <select id="log-status" class="w-full text-sm border border-slate-300 rounded-xl p-2 focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white">
+                    <option value="Selesai">Selesai (100%)</option>
+                    <option value="Sedang Berjalan">Sedang Berjalan</option>
+                    <option value="Menunggu Verifikasi">Menunggu Verifikasi</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Kendala / Catatan Tambahan (Opsional)</label>
+                <input type="text" id="log-obstacles" placeholder="Contoh: Menunggu kelengkapan bukti kuitansi hotel" class="w-full text-sm border border-slate-300 rounded-xl p-2.5 focus:ring-2 focus:ring-blue-500 focus:outline-none">
+              </div>
+
+              <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium text-sm py-2.5 rounded-xl transition shadow-sm flex items-center justify-center space-x-2">
+                <i data-lucide="check" class="w-4 h-4"></i>
+                <span>Simpan Catatan Kerja</span>
+              </button>
+            </form>
+          </div>
+
+          <!-- Drag & Drop Evidence Upload Box -->
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <div class="flex items-center space-x-2.5 mb-3">
+              <i data-lucide="upload-cloud" class="w-5 h-5 text-emerald-600"></i>
+              <h3 class="font-bold text-slate-800">Unggah Bukti Dukung (Laptop)</h3>
+            </div>
+            <p class="text-xs text-slate-500 mb-3">File foto, PDF, atau Word otomatis masuk ke folder Google Drive & lokal sesuai nama pegawai.</p>
+
+            <form id="form-upload-evidence" onsubmit="submitEvidence(event)" class="space-y-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Pegawai / Pemilik Bukti</label>
+                <select id="evidence-user-name" class="w-full text-sm border border-slate-300 rounded-xl p-2 focus:ring-2 focus:ring-emerald-500 focus:outline-none bg-white font-medium text-slate-800">
+                  <option value="Umum">Umum</option>
+                </select>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Tautkan ke Kegiatan (Opsional / Bukti Susulan)</label>
+                <select id="evidence-worklog-id" class="w-full text-sm border border-slate-300 rounded-xl p-2 focus:ring-2 focus:ring-emerald-500 focus:outline-none bg-white font-medium text-slate-800">
+                  <option value="">➕ Buat Entri Kegiatan Baru Otomatis</option>
+                </select>
+                <p class="text-[11px] text-slate-400 mt-1">Pilih kegiatan jika Anda menuliskan laporannya tadi pagi dan mengunggah buktinya sekarang.</p>
+              </div>
+
+              <div class="border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-xl p-4 text-center cursor-pointer transition bg-slate-50 hover:bg-blue-50/50" onclick="document.getElementById('evidence-file-input').click()">
+                <input type="file" id="evidence-file-input" required class="hidden" onchange="previewSelectedFile(event)">
+                <i data-lucide="file-up" class="w-8 h-8 text-slate-400 mx-auto mb-2"></i>
+                <p id="evidence-filename-display" class="text-xs font-medium text-slate-700">Pilih file bukti atau tarik ke sini</p>
+                <p class="text-[11px] text-slate-400 mt-1">Mendukung JPG, PNG, PDF, DOCX, XLSX</p>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Keterangan Tambahan Foto / Dokumen</label>
+                <input type="text" id="evidence-caption" placeholder="Contoh: Foto dokumentasi rapat koordinasi..." class="w-full text-sm border border-slate-300 rounded-xl p-2.5 focus:ring-2 focus:ring-blue-500 focus:outline-none">
+              </div>
+
+              <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-sm py-2 rounded-xl transition shadow-sm flex items-center justify-center space-x-2">
+                <i data-lucide="folder-plus" class="w-4 h-4"></i>
+                <span>Simpan ke Folder Tanggal Ini</span>
+              </button>
+            </form>
+          </div>
+
+        </div>
+
+        <!-- Right Panel: List of Worklogs & Evidence Gallery (7 Cols) -->
+        <div class="lg:col-span-7 space-y-6">
+          
+          <!-- Worklogs List Card -->
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <div class="flex items-center justify-between mb-4">
+              <div class="flex items-center space-x-2">
+                <i data-lucide="layers" class="w-5 h-5 text-blue-600"></i>
+                <h3 class="font-bold text-slate-800">Daftar Aktivitas Hari Ini</h3>
+              </div>
+              <span id="log-count-tag" class="text-xs font-semibold bg-slate-100 text-slate-700 px-2.5 py-1 rounded-full">0 Item</span>
+            </div>
+
+            <!-- Empty State -->
+            <div id="worklogs-empty" class="text-center py-12 px-4 border border-dashed border-slate-200 rounded-xl">
+              <i data-lucide="clipboard" class="w-12 h-12 text-slate-300 mx-auto mb-3"></i>
+              <p class="text-sm font-semibold text-slate-700">Belum ada aktivitas tercatat untuk hari ini</p>
+              <p class="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
+                Kirim foto/pesan langsung via Bot Telegram dari HP, atau isi form di sebelah kiri untuk mulai mencatat.
+              </p>
+            </div>
+
+            <!-- List Container -->
+            <div id="worklogs-list" class="space-y-3.5 hidden">
+              <!-- Dynamically populated -->
+            </div>
+          </div>
+
+          <!-- Evidence Gallery Card -->
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <div class="flex items-center justify-between mb-4">
+              <div class="flex items-center space-x-2">
+                <i data-lucide="images" class="w-5 h-5 text-indigo-600"></i>
+                <h3 class="font-bold text-slate-800">Folder Bukti Dukung Tanggal Ini</h3>
+              </div>
+              <button onclick="openLocalFolder()" class="text-xs text-blue-600 hover:text-blue-700 font-semibold flex items-center space-x-1">
+                <i data-lucide="folder-search" class="w-3.5 h-3.5"></i>
+                <span>Lihat Folder Komputer</span>
+              </button>
+            </div>
+
+            <!-- Empty Evidence -->
+            <div id="evidences-empty" class="text-center py-8 px-4 border border-dashed border-slate-200 rounded-xl">
+              <i data-lucide="file-question" class="w-10 h-10 text-slate-300 mx-auto mb-2"></i>
+              <p class="text-xs text-slate-500">Belum ada file bukti dukung yang disimpan hari ini.</p>
+            </div>
+
+            <!-- Evidence Grid -->
+            <div id="evidences-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-3 hidden">
+              <!-- Dynamically populated -->
+            </div>
+          </div>
+
+        </div>
+
+      </div>
+
+    </div>
+
+    <!-- ==================== TAB 2: TUGAS & DEADLINE ==================== -->
+    <div id="tab-tasks" class="tab-content hidden space-y-6">
+      
+      <!-- Top Action Bar -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900">Manajemen Tugas & Batas Waktu (Deadline)</h2>
+          <p class="text-xs text-slate-500">Pantau pekerjaan yang diterima dan cegah keterlambatan dengan reminder otomatis ke masing-masing pengguna.</p>
+        </div>
+
+        <div class="flex items-center space-x-2">
+          <!-- Filter Buttons -->
+          <div class="bg-slate-100 p-1 rounded-xl flex items-center text-xs font-semibold">
+            <button onclick="filterTasks('All')" id="btn-filter-all" class="task-filter-btn px-3 py-1.5 rounded-lg bg-white shadow-sm text-blue-700">Semua</button>
+            <button onclick="filterTasks('Pending')" id="btn-filter-pending" class="task-filter-btn px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900">Aktif</button>
+            <button onclick="filterTasks('Selesai')" id="btn-filter-selesai" class="task-filter-btn px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900">Selesai</button>
+          </div>
+
+          <button onclick="openAddTaskModal()" class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-4 py-2 rounded-xl transition shadow-sm flex items-center space-x-2">
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            <span>Tugas Baru</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Tasks List -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <div id="tasks-empty" class="text-center py-16 px-4">
+          <i data-lucide="calendar-check" class="w-14 h-14 text-slate-300 mx-auto mb-3"></i>
+          <p class="text-base font-bold text-slate-700">Tidak ada tugas dalam daftar ini</p>
+          <p class="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
+            Gunakan tombol "Tugas Baru" di atas atau ketik <code class="bg-slate-100 px-1.5 py-0.5 rounded text-blue-600">/tugas</code> di Telegram.
+          </p>
+        </div>
+
+        <div id="tasks-container" class="space-y-3 hidden">
+          <!-- Dynamically populated -->
+        </div>
+      </div>
+
+    </div>
+
+    <!-- ==================== TAB 3: BOT TELEGRAM, GOOGLE CLOUD, & MULTI-USER ==================== -->
+    <div id="tab-settings" class="tab-content hidden space-y-6">
+      
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        
+        <!-- Left: Configuration Form (7 Cols) -->
+        <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
+          <div class="flex items-center space-x-3">
+            <div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+              <i data-lucide="settings" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <h3 class="font-bold text-slate-900">Pengaturan Bot Telegram & Pengingat</h3>
+              <p class="text-xs text-slate-500">Hubungkan bot Telegram kantor Anda untuk menerima push notifikasi ke HP anggota tim.</p>
+            </div>
+          </div>
+
+          <form id="form-settings" onsubmit="saveSettings(event)" class="space-y-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">
+                Token Bot Telegram (@BotFather) <span class="text-red-500">*</span>
+              </label>
+              <input type="password" id="setting-bot-token" placeholder="Contoh: 1234567890:ABCdefGhIJKlmNoPQRsTUVwxyZ..." class="w-full text-sm border border-slate-300 rounded-xl p-2.5 focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono">
+              <p class="text-[11px] text-slate-400 mt-1">Dapatkan token dengan membuat bot baru di Telegram melalui <strong>@BotFather</strong>.</p>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">
+                Chat ID Telegram Admin (Opsional)
+              </label>
+              <input type="text" id="setting-chat-id" placeholder="Otomatis terisi saat Anda kirim /start ke bot" class="w-full text-sm border border-slate-300 rounded-xl p-2.5 focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono bg-slate-50">
+              <p class="text-[11px] text-slate-400 mt-1">Setiap pegawai baru cukup membuka bot & tekan /start untuk terdaftar otomatis.</p>
+            </div>
+
+            <div class="border-t border-slate-100 pt-4">
+              <h4 class="text-xs font-bold text-slate-700 uppercase tracking-wider mb-3">Jadwal Pengingat Otomatis (Semua Anggota)</h4>
+              
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">🌅 Pengingat Pagi (Briefing Agenda)</label>
+                  <input type="time" id="setting-reminder-morning" value="08:00" class="w-full text-sm border border-slate-300 rounded-xl p-2 focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                  <p class="text-[11px] text-slate-400 mt-1">Daftar tugas prioritas hari ini dikirim ke masing-masing pegawai.</p>
+                </div>
+
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">🌆 Pengingat Sore (Rekap Kerja)</label>
+                  <input type="time" id="setting-reminder-evening" value="17:00" class="w-full text-sm border border-slate-300 rounded-xl p-2 focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                  <p class="text-[11px] text-slate-400 mt-1">Pengingat untuk menyalin laporan kerja hari ini.</p>
+                </div>
+              </div>
+
+              <div class="mt-3 p-3 bg-amber-50 rounded-xl border border-amber-200 flex items-start space-x-2 text-amber-800 text-xs">
+                <i data-lucide="alarm-clock" class="w-4 h-4 mt-0.5 text-amber-600 shrink-0"></i>
+                <p>Pengingat <strong>H-2 Jam Deadline</strong> aktif otomatis dan hanya dikirimkan ke pemilik tugas yang bersangkutan.</p>
+              </div>
+            </div>
+
+            <!-- Google Sheets & Google Drive Integration Section -->
+            <div class="border-t border-slate-100 pt-5 space-y-3.5">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center space-x-2.5">
+                  <div class="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                    <i data-lucide="sheet" class="w-5 h-5"></i>
+                  </div>
+                  <div>
+                    <h4 class="font-bold text-slate-800 text-sm">Sinkronisasi Google Sheets & Google Drive (Multi-User)</h4>
+                    <p class="text-[11px] text-slate-400">Data otomatis terpisah by nama pegawai di Sheets & folder Drive terpisah</p>
+                  </div>
+                </div>
+                <span id="google-status-badge" class="text-xs px-2.5 py-0.5 rounded-full font-semibold bg-slate-100 text-slate-500">Belum Aktif</span>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">
+                  URL Webhook Google Apps Script
+                </label>
+                <input type="text" id="setting-google-webhook" placeholder="https://script.google.com/macros/s/AKfycb.../exec" class="w-full text-sm border border-slate-300 rounded-xl p-2.5 focus:ring-2 focus:ring-emerald-500 focus:outline-none font-mono text-xs">
+                <div class="flex items-center justify-between mt-1.5">
+                  <p class="text-[11px] text-slate-400">Deploy dengan: <em>Execute as: Me</em> dan <em>Who has access: Anyone</em>.</p>
+                  <button type="button" onclick="openGoogleGuideModal()" class="text-[11px] font-bold text-blue-600 hover:text-blue-800 flex items-center space-x-1">
+                    <i data-lucide="code" class="w-3.5 h-3.5"></i>
+                    <span>Panduan & Script Multi-User</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="flex items-center space-x-2 pt-1">
+                <button type="button" onclick="testGoogleSync()" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-semibold text-xs px-3.5 py-2 rounded-xl transition border border-emerald-200 flex items-center space-x-1.5 shadow-sm">
+                  <i data-lucide="cloud-check" class="w-3.5 h-3.5"></i>
+                  <span>Uji Koneksi Google Sheets & Drive</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="flex items-center space-x-3 pt-3">
+              <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white font-medium text-sm px-5 py-2.5 rounded-xl transition shadow-sm flex items-center space-x-2">
+                <i data-lucide="save" class="w-4 h-4"></i>
+                <span>Simpan Pengaturan</span>
+              </button>
+
+              <button type="button" onclick="testTelegramAlert()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-sm px-4 py-2.5 rounded-xl transition border border-slate-200 flex items-center space-x-2">
+                <i data-lucide="send" class="w-4 h-4"></i>
+                <span>Uji Coba Notifikasi HP</span>
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Right: Multi-User Info & Guide (5 Cols) -->
+        <div class="lg:col-span-5 bg-gradient-to-br from-slate-900 to-indigo-950 text-white rounded-2xl p-6 shadow-sm space-y-4">
+          <div class="flex items-center space-x-2 text-indigo-300">
+            <i data-lucide="shield-check" class="w-5 h-5"></i>
+            <h3 class="font-bold text-white text-base">Cara Kerja Multi-User (1 Bot Bersama)</h3>
+          </div>
+
+          <div class="space-y-4 text-xs text-slate-300">
+            <div class="flex space-x-3">
+              <div class="w-6 h-6 rounded-full bg-indigo-600/50 border border-indigo-400 flex items-center justify-center font-bold text-white shrink-0">1</div>
+              <div>
+                <p class="font-bold text-white mb-0.5">Bagi Link Bot ke Rekan Kerja</p>
+                <p>Bagikan username bot Anda (misal: <em>@NamaBotAnda</em>) ke rekan kerja di kantor Anda.</p>
+              </div>
+            </div>
+
+            <div class="flex space-x-3">
+              <div class="w-6 h-6 rounded-full bg-indigo-600/50 border border-indigo-400 flex items-center justify-center font-bold text-white shrink-0">2</div>
+              <div>
+                <p class="font-bold text-white mb-0.5">Tekan /start di HP Masing-Masing</p>
+                <p>Begitu rekan Anda menekan <strong>START</strong>, sistem otomatis mencatat nama profil & membuatkan folder pribadi.</p>
+              </div>
+            </div>
+
+            <div class="flex space-x-3">
+              <div class="w-6 h-6 rounded-full bg-indigo-600/50 border border-indigo-400 flex items-center justify-center font-bold text-white shrink-0">3</div>
+              <div>
+                <p class="font-bold text-white mb-0.5">Folder Google Drive Unik by Nama</p>
+                <p>Setiap foto/dokumen yang dikirim Budi masuk ke folder <code>Laporan_Kerja/Budi/...</code> dan Siti ke <code>Laporan_Kerja/Siti/...</code>.</p>
+              </div>
+            </div>
+
+            <div class="flex space-x-3">
+              <div class="w-6 h-6 rounded-full bg-indigo-600/50 border border-indigo-400 flex items-center justify-center font-bold text-white shrink-0">4</div>
+              <div>
+                <p class="font-bold text-white mb-0.5">Rekapitulasi Bersama atau Mandiri</p>
+                <p>Masing-masing pegawai bisa mengetik <code>/rekap</code> untuk laporannya sendiri, dan Admin bisa melihat rekap seluruh tim di dashboard.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="pt-4 border-t border-indigo-900/60 text-xs text-indigo-200">
+            <p class="font-semibold mb-1">💡 Pengaturan Fleksibel:</p>
+            <p>Admin kantor dapat memantau seluruh aktivitas staf atau mengunduh Excel rekap satu kantor dalam 1 kali klik.</p>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Registered Users (Multi-User Team) Card -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center space-x-3">
+            <div class="w-10 h-10 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
+              <i data-lucide="users" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <h3 class="font-bold text-slate-900">Daftar Anggota Tim & Pegawai Terdaftar</h3>
+              <p class="text-xs text-slate-500">Semua rekan kerja yang menekan /start di Bot Telegram otomatis terdata dan memiliki folder sendiri di Google Drive & lokal.</p>
+            </div>
+          </div>
+          <div class="flex items-center space-x-2">
+            <button onclick="openAddUserModal()" class="px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-semibold flex items-center space-x-1.5 transition shadow-sm">
+              <i data-lucide="user-plus" class="w-3.5 h-3.5"></i>
+              <span>Tambah Pegawai</span>
+            </button>
+            <span id="users-count-tag" class="text-xs font-semibold bg-purple-100 text-purple-700 px-3 py-1 rounded-full">0 Pegawai</span>
+          </div>
+        </div>
+
+        <div id="users-table-container" class="overflow-x-auto">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+
+    </div>
+
+  </main>
+
+  <!-- ==================== MODALS ==================== -->
+
+  <!-- Modal: 1-Click Copy Rekap Teks -->
+  <div id="modal-copy-summary" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div class="flex items-center space-x-2">
+          <i data-lucide="copy" class="w-5 h-5 text-blue-600"></i>
+          <h3 class="font-bold text-slate-800 text-base">Salin Rekap Laporan Harian</h3>
+        </div>
+        <button onclick="closeCopyModal()" class="text-slate-400 hover:text-slate-600">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Format Selector Buttons -->
+      <div class="flex items-center space-x-2">
+        <span class="text-xs font-semibold text-slate-500">Pilih Format:</span>
+        <button onclick="loadCopyFormat('ekinerja')" id="btn-fmt-ekinerja" class="fmt-btn px-3 py-1 rounded-lg text-xs font-semibold bg-blue-100 text-blue-700">Format e-Kinerja Lengkap</button>
+        <button onclick="loadCopyFormat('ringkas')" id="btn-fmt-ringkas" class="fmt-btn px-3 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200">Format Ringkas (Chat/WA)</button>
+        <button onclick="loadCopyFormat('tabel')" id="btn-fmt-tabel" class="fmt-btn px-3 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200">Format Tabel Markdown</button>
+      </div>
+
+      <!-- Textarea with copy content -->
+      <textarea id="copy-summary-textarea" readonly rows="12" class="w-full text-xs font-mono bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none text-slate-700 leading-relaxed"></textarea>
+
+      <div class="flex items-center justify-between pt-2">
+        <span id="copy-status-hint" class="text-xs text-slate-500">Tekan tombol untuk menyalin ke clipboard.</span>
+        <button onclick="copyToClipboard()" class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-5 py-2.5 rounded-xl transition shadow-sm flex items-center space-x-2">
+          <i data-lucide="clipboard-copy" class="w-4 h-4"></i>
+          <span id="copy-btn-text">Salin Semua Teks</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Tambah Tugas Baru -->
+  <div id="modal-add-task" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div class="flex items-center space-x-2">
+          <i data-lucide="plus-circle" class="w-5 h-5 text-blue-600"></i>
+          <h3 class="font-bold text-slate-800 text-base">Tambah Tugas Baru</h3>
+        </div>
+        <button onclick="closeAddTaskModal()" class="text-slate-400 hover:text-slate-600">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <form id="form-modal-task" onsubmit="submitNewTask(event)" class="space-y-3.5">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Ditugaskan Kepada (Pegawai)</label>
+          <select id="task-user-name" class="w-full text-sm border border-slate-300 rounded-xl p-2.5 focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white font-medium text-slate-800">
+            <option value="Umum">Umum</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Judul / Pokok Pekerjaan <span class="text-red-500">*</span></label>
+          <input type="text" id="task-title" required placeholder="Contoh: Menyusun Draft Evaluasi Kinerja Q3" class="w-full text-sm border border-slate-300 rounded-xl p-2.5 focus:ring-2 focus:ring-blue-500 focus:outline-none">
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Waktu Diterima</label>
+            <input type="datetime-local" id="task-received-at" class="w-full text-sm border border-slate-300 rounded-xl p-2 focus:ring-2 focus:ring-blue-500 focus:outline-none">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Batas Waktu (Deadline) <span class="text-red-500">*</span></label>
+            <input type="datetime-local" id="task-deadline" required class="w-full text-sm border border-slate-300 rounded-xl p-2 focus:ring-2 focus:ring-blue-500 focus:outline-none">
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Instruksi Dari / Asal</label>
+            <input type="text" id="task-received-from" placeholder="Contoh: Kepala Subbagian" class="w-full text-sm border border-slate-300 rounded-xl p-2 focus:ring-2 focus:ring-blue-500 focus:outline-none">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Tingkat Prioritas</label>
+            <select id="task-priority" class="w-full text-sm border border-slate-300 rounded-xl p-2 focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white">
+              <option value="Sedang">Sedang</option>
+              <option value="Tinggi">Tinggi (Mendesak)</option>
+              <option value="Rendah">Rendah</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Catatan Tambahan / Detail Pekerjaan</label>
+          <textarea id="task-description" rows="2" placeholder="Catatan detail mengenai arahan atau dokumen yang dibutuhkan..." class="w-full text-sm border border-slate-300 rounded-xl p-2.5 focus:ring-2 focus:ring-blue-500 focus:outline-none"></textarea>
+        </div>
+
+        <div class="flex items-center justify-end space-x-2 pt-2">
+          <button type="button" onclick="closeAddTaskModal()" class="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition">Batal</button>
+          <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-5 py-2 rounded-xl transition shadow-sm">Simpan Tugas</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Tambah Pegawai Baru Manual -->
+  <div id="modal-add-user" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div class="flex items-center space-x-2">
+          <i data-lucide="user-plus" class="w-5 h-5 text-purple-600"></i>
+          <h3 class="font-bold text-slate-900">Tambah Pegawai / Tim Baru</h3>
+        </div>
+        <button onclick="closeAddUserModal()" class="text-slate-400 hover:text-slate-600">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <form onsubmit="submitNewUser(event)" class="space-y-3.5">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Nama Lengkap Pegawai *</label>
+          <input type="text" id="user-new-fullname" required placeholder="Contoh: Budi Santoso" class="w-full text-sm border border-slate-300 rounded-xl p-2.5 focus:ring-2 focus:ring-purple-500 focus:outline-none">
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Telegram Chat ID (Opsional)</label>
+          <input type="text" id="user-new-telegram-id" placeholder="Contoh: 1234567890 (diperoleh saat kirim /start)" class="w-full text-sm border border-slate-300 rounded-xl p-2.5 focus:ring-2 focus:ring-purple-500 focus:outline-none font-mono">
+          <p class="text-[11px] text-slate-400 mt-1">Jika belum tahu ID-nya, pegawai bisa langsung klik /start di bot Telegram nanti.</p>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Username Telegram (Opsional)</label>
+          <input type="text" id="user-new-username" placeholder="Contoh: budi_santoso (tanpa @)" class="w-full text-sm border border-slate-300 rounded-xl p-2.5 focus:ring-2 focus:ring-purple-500 focus:outline-none">
+        </div>
+
+        <div class="pt-2 flex justify-end space-x-2">
+          <button type="button" onclick="closeAddUserModal()" class="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold hover:bg-slate-50 transition">Batal</button>
+          <button type="submit" class="px-5 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition shadow-sm">Simpan Pegawai</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Panduan Google Sheets & Drive Script Multi-User -->
+  <div id="modal-google-guide" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-3xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] flex flex-col">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3 shrink-0">
+        <div class="flex items-center space-x-2">
+          <i data-lucide="sheet" class="w-5 h-5 text-emerald-600"></i>
+          <h3 class="font-bold text-slate-800 text-base">Script Google Sheets & Drive (Dukungan Multi-User)</h3>
+        </div>
+        <button onclick="closeGoogleGuideModal()" class="text-slate-400 hover:text-slate-600">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="overflow-y-auto space-y-4 text-xs text-slate-600 pr-1 flex-1">
+        <div class="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 space-y-1">
+          <p class="font-bold">⚠️ PENTING: Pengaturan Deployment di Google Apps Script</p>
+          <ul class="list-disc list-inside space-y-0.5 text-[11px] text-amber-800">
+            <li><strong>Execute as (Jalankan sebagai):</strong> Pilih <strong>"Me (email.anda@gmail.com)"</strong></li>
+            <li><strong>Who has access (Siapa yang memiliki akses):</strong> Pilih <strong>"Anyone (Siapa saja)"</strong></li>
+          </ul>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <label class="font-bold text-slate-800">Kode Google Apps Script Multi-User (Salin & Tempel):</label>
+            <button onclick="copyGoogleScript()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-3 py-1 rounded-lg text-xs flex items-center space-x-1.5 transition">
+              <i data-lucide="clipboard" class="w-3.5 h-3.5"></i>
+              <span id="btn-copy-script-text">Salin Kode Script</span>
+            </button>
+          </div>
+          <textarea id="google-apps-script-code" readonly rows="12" class="w-full text-[11px] font-mono bg-slate-900 text-emerald-400 p-3 rounded-xl border border-slate-700 focus:outline-none"></textarea>
+        </div>
+
+        <div class="p-3 bg-blue-50 border border-blue-200 rounded-xl text-blue-900 text-xs space-y-1">
+          <p class="font-bold">✨ Folder Google Drive Otomatis Tersusun Rapi by Nama Pegawai:</p>
+          <code class="block bg-blue-100/70 p-2 rounded text-[11px] font-mono">
+            Drive Saya / Laporan_Kerja / &lt;Nama_Pegawai&gt; / &lt;Tanggal&gt; / &lt;file_bukti&gt;
+          </code>
+        </div>
+      </div>
+
+      <div class="pt-2 border-t border-slate-100 flex justify-end shrink-0">
+        <button onclick="closeGoogleGuideModal()" class="px-5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition">Tutup Panduan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- JavaScript Client Logic -->
+  <script>
+    // State
+    let currentDate = new Date().toISOString().split('T')[0];
+    let currentTaskFilter = 'All';
+    let currentCopyFormat = 'ekinerja';
+    let currentUserFilter = ''; // Empty = All users
+    let cachedUsers = [];
+
+    // Init
+    document.addEventListener("DOMContentLoaded", () => {
+      document.getElementById('selected-date').value = currentDate;
+      loadUsers();
+      loadStats();
+      loadDailyLogs();
+      loadTasks();
+      loadSettings();
+      lucide.createIcons();
+    });
+
+    // Load registered users (Multi-User)
+    async function loadUsers() {
+      try {
+        const res = await fetch('/api/users');
+        cachedUsers = await res.json();
+        
+        document.getElementById('stat-total-users').textContent = `${cachedUsers.length} Orang`;
+        document.getElementById('users-count-tag').textContent = `${cachedUsers.length} Pegawai`;
+
+        // Populate top user filter
+        const filterSelect = document.getElementById('user-filter');
+        const logUserSelect = document.getElementById('log-user-name');
+        const evUserSelect = document.getElementById('evidence-user-name');
+        const taskUserSelect = document.getElementById('task-user-name');
+
+        const currentVal = filterSelect.value;
+        filterSelect.innerHTML = '<option value="">Semua Pegawai (Admin)</option>';
+        logUserSelect.innerHTML = '<option value="Umum">Umum</option>';
+        evUserSelect.innerHTML = '<option value="Umum">Umum</option>';
+        taskUserSelect.innerHTML = '<option value="Umum">Umum</option>';
+
+        cachedUsers.forEach(u => {
+          const opt1 = new Option(u.full_name, u.full_name);
+          const opt2 = new Option(u.full_name, u.full_name);
+          const opt3 = new Option(u.full_name, u.full_name);
+          const opt4 = new Option(u.full_name, u.full_name);
+
+          filterSelect.add(opt1);
+          logUserSelect.add(opt2);
+          evUserSelect.add(opt3);
+          taskUserSelect.add(opt4);
+        });
+
+        if (currentVal) filterSelect.value = currentVal;
+
+        // Render users table in settings tab
+        renderUsersTable();
+      } catch (err) {
+        console.error("Failed to load users:", err);
+      }
+    }
+
+    function renderUsersTable() {
+      const container = document.getElementById('users-table-container');
+      if (!cachedUsers || cachedUsers.length === 0) {
+        container.innerHTML = `
+          <div class="text-center py-6 text-slate-400 text-xs border border-dashed border-slate-200 rounded-xl">
+            Belum ada pegawai yang menekan /start di Telegram.
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = `
+        <table class="w-full text-left text-xs text-slate-700 border-collapse">
+          <thead>
+            <tr class="border-b border-slate-200 bg-slate-50 text-slate-500 font-semibold uppercase text-[10px]">
+              <th class="py-2.5 px-3">Nama Pegawai</th>
+              <th class="py-2.5 px-3">Telegram ID</th>
+              <th class="py-2.5 px-3">Username</th>
+              <th class="py-2.5 px-3">Folder Drive</th>
+              <th class="py-2.5 px-3">Tanggal Terdaftar</th>
+              <th class="py-2.5 px-3 text-right">Aksi</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            ${cachedUsers.map(u => `
+              <tr class="hover:bg-slate-50/80 transition">
+                <td class="py-2.5 px-3 font-bold text-slate-900 flex items-center space-x-2">
+                  <div class="w-6 h-6 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-bold text-[10px]">
+                    ${u.full_name.charAt(0)}
+                  </div>
+                  <span>${escapeHtml(u.full_name)}</span>
+                </td>
+                <td class="py-2.5 px-3 font-mono text-slate-500">${u.telegram_id || '-'}</td>
+                <td class="py-2.5 px-3 text-slate-500">${u.username ? '@' + u.username : '-'}</td>
+                <td class="py-2.5 px-3"><code class="bg-slate-100 px-1.5 py-0.5 rounded text-[11px] text-indigo-700">Laporan_Kerja/${u.folder_name}/</code></td>
+                <td class="py-2.5 px-3 text-slate-400">${u.created_at ? u.created_at.slice(0, 10) : '-'}</td>
+                <td class="py-2.5 px-3 text-right">
+                  <button onclick="deleteUser(${u.id}, '${escapeHtml(u.full_name)}')" class="p-1 text-slate-400 hover:text-red-600 transition" title="Hapus Pegawai">
+                    <i data-lucide="trash-2" class="w-4 h-4"></i>
+                  </button>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+      lucide.createIcons();
+    }
+
+    function openAddUserModal() {
+      document.getElementById('modal-add-user').classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    function closeAddUserModal() {
+      document.getElementById('modal-add-user').classList.add('hidden');
+    }
+
+    async function submitNewUser(e) {
+      e.preventDefault();
+      const fullName = document.getElementById('user-new-fullname').value.trim();
+      const telegramId = document.getElementById('user-new-telegram-id').value.trim();
+      const username = document.getElementById('user-new-username').value.trim().replace(/^@/, '');
+
+      if (!fullName) return;
+
+      try {
+        const res = await fetch('/api/users', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ full_name: fullName, telegram_id: telegramId, username: username })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast("Pegawai berhasil ditambahkan!");
+          closeAddUserModal();
+          document.getElementById('user-new-fullname').value = '';
+          document.getElementById('user-new-telegram-id').value = '';
+          document.getElementById('user-new-username').value = '';
+          loadUsers();
+        } else {
+          showToast("Gagal menambahkan pegawai", "error");
+        }
+      } catch (err) {
+        showToast("Gagal menambahkan pegawai", "error");
+      }
+    }
+
+    async function deleteUser(id, name) {
+      if (!confirm(`Hapus pegawai "${name}" dari daftar?`)) return;
+      try {
+        const res = await fetch(`/api/users/${id}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`Pegawai ${name} berhasil dihapus`);
+          loadUsers();
+        } else {
+          showToast("Gagal menghapus pegawai", "error");
+        }
+      } catch (err) {
+        showToast("Gagal menghapus pegawai", "error");
+      }
+    }
+
+    function onUserFilterChange() {
+      currentUserFilter = document.getElementById('user-filter').value;
+      if (currentUserFilter) {
+        document.getElementById('log-user-name').value = currentUserFilter;
+        document.getElementById('evidence-user-name').value = currentUserFilter;
+        document.getElementById('task-user-name').value = currentUserFilter;
+      }
+      loadDailyLogs();
+      loadTasks();
+    }
+
+    // Tab Switching
+    function switchTab(tabName) {
+      document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.classList.remove('bg-blue-50', 'text-blue-700');
+        btn.classList.add('text-slate-600', 'hover:bg-slate-100');
+      });
+
+      const activeTab = document.getElementById(`tab-${tabName}`);
+      const activeBtn = document.getElementById(`tab-btn-${tabName}`);
+      if (activeTab && activeBtn) {
+        activeTab.classList.remove('hidden');
+        activeBtn.classList.add('bg-blue-50', 'text-blue-700');
+        activeBtn.classList.remove('text-slate-600', 'hover:bg-slate-100');
+      }
+
+      if (tabName === 'tasks') loadTasks();
+      if (tabName === 'daily') loadDailyLogs();
+      if (tabName === 'settings') {
+        loadSettings();
+        loadUsers();
+      }
+      lucide.createIcons();
+    }
+
+    // Toast
+    function showToast(message, type = 'success') {
+      const banner = document.getElementById('toast-banner');
+      const msgEl = document.getElementById('toast-message');
+      const iconEl = document.getElementById('toast-icon');
+
+      banner.className = `mb-4 p-4 rounded-xl border flex items-center justify-between transition-all duration-300 shadow-sm ${
+        type === 'success' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-red-50 border-red-200 text-red-800'
+      }`;
+      iconEl.setAttribute('data-lucide', type === 'success' ? 'check-circle-2' : 'alert-circle');
+      msgEl.textContent = message;
+      banner.classList.remove('hidden');
+      lucide.createIcons();
+
+      setTimeout(() => hideToast(), 4000);
+    }
+
+    function hideToast() {
+      document.getElementById('toast-banner').classList.add('hidden');
+    }
+
+    // Stats
+    async function loadStats() {
+      try {
+        const res = await fetch('/api/stats');
+        const data = await res.json();
+        const badge = document.getElementById('badge-active-tasks');
+        if (data.total_active_tasks > 0) {
+          badge.textContent = data.total_active_tasks;
+          badge.classList.remove('hidden');
+        } else {
+          badge.classList.add('hidden');
+        }
+
+        const botDot = document.getElementById('bot-indicator');
+        if (data.bot_configured) {
+          botDot.className = "w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-emerald-200";
+        } else {
+          botDot.className = "w-2 h-2 rounded-full bg-amber-400";
+        }
+
+        const googleDot = document.getElementById('google-indicator');
+        const googleBadge = document.getElementById('google-status-badge');
+        if (data.google_configured) {
+          if (googleDot) googleDot.className = "w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-emerald-200";
+          if (googleBadge) {
+            googleBadge.className = "text-xs px-2.5 py-0.5 rounded-full font-semibold bg-emerald-100 text-emerald-800";
+            googleBadge.textContent = "Terhubung ✅";
+          }
+        } else {
+          if (googleDot) googleDot.className = "w-2 h-2 rounded-full bg-slate-300";
+          if (googleBadge) {
+            googleBadge.className = "text-xs px-2.5 py-0.5 rounded-full font-semibold bg-slate-100 text-slate-500";
+            googleBadge.textContent = "Belum Aktif";
+          }
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    // Date navigation
+    function changeDate(deltaDays) {
+      const dateInput = document.getElementById('selected-date');
+      const dt = new Date(dateInput.value);
+      dt.setDate(dt.getDate() + deltaDays);
+      const newStr = dt.toISOString().split('T')[0];
+      dateInput.value = newStr;
+      currentDate = newStr;
+      loadDailyLogs();
+    }
+
+    function resetToToday() {
+      const todayStr = new Date().toISOString().split('T')[0];
+      document.getElementById('selected-date').value = todayStr;
+      currentDate = todayStr;
+      loadDailyLogs();
+    }
+
+    // Daily Logs & Evidences
+    async function loadDailyLogs() {
+      currentDate = document.getElementById('selected-date').value;
+      const userParam = currentUserFilter ? `&user_name=${encodeURIComponent(currentUserFilter)}` : '';
+      try {
+        const res = await fetch(`/api/worklogs?date=${currentDate}${userParam}`);
+        const data = await res.json();
+        
+        document.getElementById('label-date-formatted').textContent = data.date_formatted;
+        document.getElementById('stat-daily-logs').textContent = data.worklogs.length;
+        document.getElementById('log-count-tag').textContent = `${data.worklogs.length} Item`;
+
+        // Update evidence worklog dropdown options
+        const evWorklogSelect = document.getElementById('evidence-worklog-id');
+        if (evWorklogSelect) {
+          const curVal = evWorklogSelect.value;
+          evWorklogSelect.innerHTML = '<option value="">➕ Buat Entri Kegiatan Baru Otomatis</option>';
+          data.worklogs.forEach(log => {
+            const timeTag = log.start_time ? `[${log.start_time}] ` : '';
+            const userTag = log.user_name ? ` (${log.user_name})` : '';
+            const opt = new Option(`📎 #${log.id} ${timeTag}${log.activity_name}${userTag}`, log.id);
+            evWorklogSelect.add(opt);
+          });
+          if (curVal) evWorklogSelect.value = curVal;
+        }
+
+        const listContainer = document.getElementById('worklogs-list');
+        const emptyState = document.getElementById('worklogs-empty');
+
+        if (data.worklogs.length === 0) {
+          listContainer.classList.add('hidden');
+          emptyState.classList.remove('hidden');
+        } else {
+          emptyState.classList.add('hidden');
+          listContainer.classList.remove('hidden');
+          listContainer.innerHTML = data.worklogs.map((log, idx) => {
+            const timeSpan = (log.start_time || log.end_time) ? `${log.start_time || ''} - ${log.end_time || ''}` : 'Waktu Fleksibel';
+            const userTag = log.user_name ? `<span class="text-xs font-bold px-2 py-0.5 rounded bg-purple-50 text-purple-700">👤 ${escapeHtml(log.user_name)}</span>` : '';
+            const evHtml = `
+              <div class="mt-2.5 pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-1.5">
+                <div class="flex flex-wrap gap-1.5 items-center">
+                  <span class="text-[11px] font-semibold text-slate-500">Bukti:</span>
+                  ${log.evidences && log.evidences.length > 0 ? log.evidences.map(ev => {
+                    const viewUrl = `/api/evidence-file/${encodeURIComponent(ev.filename)}`;
+                    return `
+                      <a href="${viewUrl}" target="_blank" class="inline-flex items-center space-x-1 px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[11px] hover:bg-blue-100 transition">
+                        <i data-lucide="paperclip" class="w-3 h-3"></i>
+                        <span class="truncate max-w-[120px]">${escapeHtml(ev.original_name)}</span>
+                      </a>
+                    `;
+                  }).join('') : '<span class="text-[11px] text-amber-600 italic">Belum ada berkas</span>'}
+                </div>
+                <button type="button" onclick="quickAttachEvidence(${log.id}, '${escapeHtml(log.activity_name)}')" class="inline-flex items-center space-x-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 rounded-lg transition border border-emerald-200" title="Unggah bukti susulan untuk kegiatan ini">
+                  <i data-lucide="plus" class="w-3 h-3"></i>
+                  <span>Unggah Bukti Susulan</span>
+                </button>
+              </div>
+            `;
+
+            return `
+              <div class="p-4 rounded-xl border border-slate-200 hover:border-blue-300 transition bg-white shadow-sm space-y-1.5">
+                <div class="flex items-start justify-between">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="w-6 h-6 rounded-lg bg-blue-100 text-blue-700 font-bold text-xs flex items-center justify-center">${idx + 1}</span>
+                    ${userTag}
+                    <span class="text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700">${timeSpan}</span>
+                    <span class="text-xs font-medium px-2 py-0.5 rounded bg-emerald-50 text-emerald-700">${log.status || 'Selesai'}</span>
+                  </div>
+                  <button onclick="deleteWorklog(${log.id})" class="text-slate-300 hover:text-red-500 transition" title="Hapus Catatan">
+                    <i data-lucide="trash-2" class="w-4 h-4"></i>
+                  </button>
+                </div>
+
+                <h4 class="text-sm font-semibold text-slate-900 pt-1 leading-snug">${escapeHtml(log.activity_name)}</h4>
+
+                ${log.output ? `
+                  <p class="text-xs text-slate-600 flex items-start space-x-1.5 pt-0.5">
+                    <strong class="text-slate-500 shrink-0">Output:</strong>
+                    <span>${escapeHtml(log.output)}</span>
+                  </p>
+                ` : ''}
+
+                ${log.assigned_by ? `
+                  <p class="text-[11px] text-slate-500">
+                    <strong>Pemberi Tugas:</strong> ${escapeHtml(log.assigned_by)}
+                  </p>
+                ` : ''}
+
+                ${log.obstacles ? `
+                  <p class="text-[11px] text-amber-700 bg-amber-50 px-2 py-1 rounded">
+                    <strong>Kendala:</strong> ${escapeHtml(log.obstacles)}
+                  </p>
+                ` : ''}
+
+                ${evHtml}
+              </div>
+            `;
+          }).join('');
+        }
+
+        loadEvidencesGrid();
+        lucide.createIcons();
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    async function loadEvidencesGrid() {
+      const userParam = currentUserFilter ? `&user_name=${encodeURIComponent(currentUserFilter)}` : '';
+      try {
+        const res = await fetch(`/api/evidences?date=${currentDate}${userParam}`);
+        const files = await res.json();
+        
+        document.getElementById('stat-daily-evidences').textContent = `${files.length} File`;
+        const grid = document.getElementById('evidences-grid');
+        const emptyEv = document.getElementById('evidences-empty');
+
+        if (files.length === 0) {
+          grid.classList.add('hidden');
+          emptyEv.classList.remove('hidden');
+        } else {
+          emptyEv.classList.add('hidden');
+          grid.classList.remove('hidden');
+          grid.innerHTML = files.map(file => {
+            const isImg = file.file_type === 'image';
+            const fileUrl = `/api/evidence-file/${encodeURIComponent(file.filename)}`;
+
+            return `
+              <div class="group relative rounded-xl border border-slate-200 overflow-hidden bg-slate-50 hover:border-blue-400 transition shadow-sm flex flex-col justify-between">
+                <a href="${fileUrl}" target="_blank" class="block">
+                  ${isImg ? `
+                    <div class="h-28 w-full bg-slate-200 overflow-hidden flex items-center justify-center">
+                      <img src="${fileUrl}" class="h-full w-full object-cover group-hover:scale-105 transition duration-300">
+                    </div>
+                  ` : `
+                    <div class="h-28 w-full flex flex-col items-center justify-center bg-indigo-50/50 p-3">
+                      <i data-lucide="file-text" class="w-10 h-10 text-indigo-500 mb-1"></i>
+                      <span class="text-[10px] text-slate-500 uppercase font-bold">${file.original_name.split('.').pop()}</span>
+                    </div>
+                  `}
+                  <div class="p-2.5">
+                    <p class="text-xs font-semibold text-slate-800 truncate" title="${escapeHtml(file.original_name)}">${escapeHtml(file.original_name)}</p>
+                    <div class="flex items-center justify-between mt-0.5">
+                      <span class="text-[10px] font-bold text-purple-600 truncate max-w-[80px]">${escapeHtml(file.user_name || 'Umum')}</span>
+                      <span class="text-[10px] text-slate-400">${formatFileSize(file.file_size)}</span>
+                    </div>
+                  </div>
+                </a>
+                <button onclick="deleteEvidence(${file.id})" class="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-white/90 shadow text-slate-400 hover:text-red-600 flex items-center justify-center transition" title="Hapus File">
+                  <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+            `;
+          }).join('');
+        }
+        lucide.createIcons();
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    // Submit Worklog
+    async function submitWorklog(e) {
+      e.preventDefault();
+      const payload = {
+        date: currentDate,
+        user_name: document.getElementById('log-user-name').value,
+        activity_name: document.getElementById('log-activity').value.trim(),
+        start_time: document.getElementById('log-start-time').value,
+        end_time: document.getElementById('log-end-time').value,
+        output: document.getElementById('log-output').value.trim(),
+        assigned_by: document.getElementById('log-assigned-by').value.trim(),
+        status: document.getElementById('log-status').value,
+        obstacles: document.getElementById('log-obstacles').value.trim()
+      };
+
+      try {
+        const res = await fetch('/api/worklogs', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast("Aktivitas pekerjaan berhasil dicatat!");
+          document.getElementById('log-activity').value = '';
+          document.getElementById('log-output').value = '';
+          document.getElementById('log-obstacles').value = '';
+          loadDailyLogs();
+          loadStats();
+        }
+      } catch (err) {
+        showToast("Gagal menyimpan aktivitas", "error");
+      }
+    }
+
+    async function deleteWorklog(id) {
+      if (!confirm("Hapus catatan pekerjaan ini?")) return;
+      try {
+        await fetch(`/api/worklogs/${id}`, { method: 'DELETE' });
+        showToast("Catatan berhasil dihapus");
+        loadDailyLogs();
+        loadStats();
+      } catch (err) {
+        showToast("Gagal menghapus", "error");
+      }
+    }
+
+    // Submit Evidence
+    function previewSelectedFile(event) {
+      const file = event.target.files[0];
+      if (file) {
+        document.getElementById('evidence-filename-display').textContent = file.name;
+      }
+    }
+
+    function quickAttachEvidence(id, name) {
+      const select = document.getElementById('evidence-worklog-id');
+      if (select) select.value = id;
+      document.getElementById('form-upload-evidence').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      showToast(`Dipilih: Menautkan bukti ke kegiatan #${id} (${name})`);
+      document.getElementById('evidence-file-input').click();
+    }
+
+    async function submitEvidence(e) {
+      e.preventDefault();
+      const fileInput = document.getElementById('evidence-file-input');
+      if (!fileInput.files || fileInput.files.length === 0) return;
+
+      const formData = new FormData();
+      formData.append('file', fileInput.files[0]);
+      formData.append('date', currentDate);
+      formData.append('user_name', document.getElementById('evidence-user-name').value);
+      formData.append('caption', document.getElementById('evidence-caption').value.trim());
+
+      const linkedWorklogId = document.getElementById('evidence-worklog-id').value;
+      if (linkedWorklogId) {
+        formData.append('worklog_id', linkedWorklogId);
+      }
+
+      try {
+        const res = await fetch('/api/upload-evidence', {
+          method: 'POST',
+          body: formData
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast("Bukti dukung berhasil disimpan ke folder pegawai!");
+          document.getElementById('form-upload-evidence').reset();
+          document.getElementById('evidence-filename-display').textContent = "Pilih file bukti atau tarik ke sini";
+          loadDailyLogs();
+          loadStats();
+        }
+      } catch (err) {
+        showToast("Gagal mengunggah file bukti", "error");
+      }
+    }
+
+    async function deleteEvidence(id) {
+      if (!confirm("Hapus file bukti ini dari folder?")) return;
+      try {
+        await fetch(`/api/evidences/${id}`, { method: 'DELETE' });
+        showToast("File bukti berhasil dihapus");
+        loadDailyLogs();
+        loadStats();
+      } catch (err) {
+        showToast("Gagal menghapus file", "error");
+      }
+    }
+
+    // Tasks Management
+    async function loadTasks() {
+      const userParam = currentUserFilter ? `&user_name=${encodeURIComponent(currentUserFilter)}` : '';
+      try {
+        const res = await fetch(`/api/tasks?status=${currentTaskFilter}${userParam}`);
+        const tasks = await res.json();
+        const container = document.getElementById('tasks-container');
+        const empty = document.getElementById('tasks-empty');
+
+        if (tasks.length === 0) {
+          container.classList.add('hidden');
+          empty.classList.remove('hidden');
+        } else {
+          empty.classList.add('hidden');
+          container.classList.remove('hidden');
+          container.innerHTML = tasks.map(t => {
+            const isDone = t.status === 'Selesai';
+            let deadlineHtml = '<span class="text-slate-400">Tanpa deadline</span>';
+            let urgencyBadge = '';
+
+            if (t.deadline) {
+              const dDt = new Date(t.deadline);
+              const now = new Date();
+              const diffHours = (dDt - now) / 36e5;
+              const formattedDeadline = dDt.toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+              if (!isDone) {
+                if (diffHours < 0) {
+                  urgencyBadge = '<span class="px-2 py-0.5 rounded-md bg-red-100 text-red-700 text-xs font-bold animate-pulse">🔴 Terlewat</span>';
+                } else if (diffHours <= 2) {
+                  urgencyBadge = '<span class="px-2 py-0.5 rounded-md bg-red-100 text-red-700 text-xs font-bold animate-bounce">⚠️ < 2 Jam</span>';
+                } else if (diffHours <= 24) {
+                  urgencyBadge = '<span class="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-xs font-bold">🟡 Hari Ini</span>';
+                } else {
+                  urgencyBadge = '<span class="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-xs font-medium">🟢 Aman</span>';
+                }
+              }
+
+              deadlineHtml = `<span class="font-semibold text-slate-700">${formattedDeadline}</span>`;
+            }
+
+            const prioBadge = t.priority === 'Tinggi' ? 'bg-red-50 text-red-600 border border-red-200' :
+                             t.priority === 'Rendah' ? 'bg-slate-100 text-slate-600' : 'bg-blue-50 text-blue-600';
+            const userTag = t.user_name ? `<span class="text-xs font-bold px-2 py-0.5 rounded bg-purple-50 text-purple-700">👤 ${escapeHtml(t.user_name)}</span>` : '';
+
+            return `
+              <div class="p-4 rounded-xl border ${isDone ? 'bg-slate-50/60 border-slate-200 opacity-75' : 'bg-white border-slate-200'} hover:border-blue-300 transition shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div class="flex items-start space-x-3">
+                  <button onclick="toggleTaskStatus(${t.id}, '${isDone ? 'Pending' : 'Selesai'}')" class="mt-0.5 w-6 h-6 rounded-lg border flex items-center justify-center transition ${isDone ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-slate-300 hover:border-blue-500 text-transparent'}">
+                    <i data-lucide="check" class="w-4 h-4"></i>
+                  </button>
+
+                  <div class="space-y-1">
+                    <div class="flex flex-wrap items-center gap-2">
+                      ${userTag}
+                      <span class="text-xs font-bold ${prioBadge} px-2 py-0.5 rounded">${t.priority}</span>
+                      ${urgencyBadge}
+                      ${t.received_from ? `<span class="text-xs text-slate-500">Dari: <strong>${escapeHtml(t.received_from)}</strong></span>` : ''}
+                    </div>
+
+                    <h4 class="text-sm font-bold ${isDone ? 'line-through text-slate-500' : 'text-slate-900'}">${escapeHtml(t.title)}</h4>
+                    ${t.description ? `<p class="text-xs text-slate-500">${escapeHtml(t.description)}</p>` : ''}
+                    
+                    <div class="text-[11px] text-slate-400 flex items-center space-x-2 pt-0.5">
+                      <span>Batas Waktu: ${deadlineHtml}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="flex items-center space-x-2 self-end sm:self-center">
+                  <button onclick="deleteTask(${t.id})" class="text-slate-300 hover:text-red-500 transition p-1" title="Hapus Tugas">
+                    <i data-lucide="trash-2" class="w-4 h-4"></i>
+                  </button>
+                </div>
+              </div>
+            `;
+          }).join('');
+        }
+        lucide.createIcons();
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    function filterTasks(status) {
+      currentTaskFilter = status;
+      document.querySelectorAll('.task-filter-btn').forEach(btn => {
+        btn.classList.remove('bg-white', 'shadow-sm', 'text-blue-700');
+        btn.classList.add('text-slate-600');
+      });
+      const activeBtn = document.getElementById(`btn-filter-${status.toLowerCase()}`);
+      if (activeBtn) {
+        activeBtn.classList.add('bg-white', 'shadow-sm', 'text-blue-700');
+        activeBtn.classList.remove('text-slate-600');
+      }
+      loadTasks();
+    }
+
+    async function toggleTaskStatus(id, newStatus) {
+      try {
+        await fetch(`/api/tasks/${id}/status`, {
+          method: 'PATCH',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ status: newStatus })
+        });
+        showToast(`Tugas ditandai ${newStatus}`);
+        loadTasks();
+        loadStats();
+      } catch (err) {
+        showToast("Gagal mengubah status", "error");
+      }
+    }
+
+    async function deleteTask(id) {
+      if (!confirm("Hapus tugas ini?")) return;
+      try {
+        await fetch(`/api/tasks/${id}`, { method: 'DELETE' });
+        showToast("Tugas dihapus");
+        loadTasks();
+        loadStats();
+      } catch (err) {
+        showToast("Gagal menghapus tugas", "error");
+      }
+    }
+
+    // Add Task Modal
+    function openAddTaskModal() {
+      const now = new Date();
+      now.setHours(17, 0, 0, 0);
+      const isoStr = new Date(now.getTime() - (now.getTimezoneOffset() * 60000)).toISOString().slice(0, 16);
+      document.getElementById('task-deadline').value = isoStr;
+      if (currentUserFilter) {
+        document.getElementById('task-user-name').value = currentUserFilter;
+      }
+      document.getElementById('modal-add-task').classList.remove('hidden');
+    }
+
+    function closeAddTaskModal() {
+      document.getElementById('modal-add-task').classList.add('hidden');
+      document.getElementById('form-modal-task').reset();
+    }
+
+    async function submitNewTask(e) {
+      e.preventDefault();
+      const payload = {
+        title: document.getElementById('task-title').value.trim(),
+        user_name: document.getElementById('task-user-name').value,
+        deadline: document.getElementById('task-deadline').value || null,
+        received_at: document.getElementById('task-received-at').value || null,
+        received_from: document.getElementById('task-received-from').value.trim(),
+        priority: document.getElementById('task-priority').value,
+        description: document.getElementById('task-description').value.trim()
+      };
+
+      try {
+        const res = await fetch('/api/tasks', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast("Tugas baru berhasil disimpan!");
+          closeAddTaskModal();
+          loadTasks();
+          loadStats();
+        }
+      } catch (err) {
+        showToast("Gagal menyimpan tugas", "error");
+      }
+    }
+
+    // Modal Copy Summary
+    async function openCopyModal() {
+      currentDate = document.getElementById('selected-date').value;
+      await loadCopyFormat('ekinerja');
+      document.getElementById('modal-copy-summary').classList.remove('hidden');
+    }
+
+    function closeCopyModal() {
+      document.getElementById('modal-copy-summary').classList.add('hidden');
+    }
+
+    async function loadCopyFormat(fmt) {
+      currentCopyFormat = fmt;
+      document.querySelectorAll('.fmt-btn').forEach(b => {
+        b.classList.remove('bg-blue-100', 'text-blue-700');
+        b.classList.add('bg-slate-100', 'text-slate-600');
+      });
+      const activeBtn = document.getElementById(`btn-fmt-${fmt}`);
+      if (activeBtn) {
+        activeBtn.classList.add('bg-blue-100', 'text-blue-700');
+        activeBtn.classList.remove('bg-slate-100', 'text-slate-600');
+      }
+
+      const userParam = currentUserFilter ? `&user_name=${encodeURIComponent(currentUserFilter)}` : '';
+      try {
+        const res = await fetch(`/api/export/summary?date=${currentDate}&format=${fmt}${userParam}`);
+        const data = await res.json();
+        document.getElementById('copy-summary-textarea').value = data.summary;
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    function copyToClipboard() {
+      const textarea = document.getElementById('copy-summary-textarea');
+      textarea.select();
+      navigator.clipboard.writeText(textarea.value).then(() => {
+        const btnText = document.getElementById('copy-btn-text');
+        btnText.textContent = "Tersalin ke Clipboard! ✅";
+        setTimeout(() => { btnText.textContent = "Salin Semua Teks"; }, 2500);
+        showToast("Teks rekap berhasil disalin! Tinggal tempel (Ctrl+V) di sistem kantor Anda.");
+      });
+    }
+
+    // Download & Local Folder
+    function downloadExcel() {
+      currentDate = document.getElementById('selected-date').value;
+      const userParam = currentUserFilter ? `&user_name=${encodeURIComponent(currentUserFilter)}` : '';
+      window.location.href = `/api/export/excel?date=${currentDate}${userParam}`;
+    }
+
+    function downloadZip() {
+      currentDate = document.getElementById('selected-date').value;
+      const userParam = currentUserFilter ? `&user_name=${encodeURIComponent(currentUserFilter)}` : '';
+      window.location.href = `/api/export/zip?date=${currentDate}${userParam}`;
+    }
+
+    async function openLocalFolder() {
+      currentDate = document.getElementById('selected-date').value;
+      const userParam = currentUserFilter ? `&user_name=${encodeURIComponent(currentUserFilter)}` : '';
+      try {
+        const res = await fetch(`/api/open-folder?date=${currentDate}${userParam}`, { method: 'POST' });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`Folder dibuka: ${data.path}`);
+        } else {
+          showToast(`Lokasi folder: ${data.path}`);
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    // Settings
+    async function loadSettings() {
+      try {
+        const res = await fetch('/api/settings');
+        const data = await res.json();
+        if (data.telegram_bot_token) document.getElementById('setting-bot-token').value = data.telegram_bot_token;
+        if (data.telegram_chat_id) document.getElementById('setting-chat-id').value = data.telegram_chat_id;
+        if (data.reminder_morning) document.getElementById('setting-reminder-morning').value = data.reminder_morning;
+        if (data.reminder_evening) document.getElementById('setting-reminder-evening').value = data.reminder_evening;
+        if (data.google_webhook_url) document.getElementById('setting-google-webhook').value = data.google_webhook_url;
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    async function saveSettings(e) {
+      e.preventDefault();
+      const payload = {
+        telegram_bot_token: document.getElementById('setting-bot-token').value.trim(),
+        telegram_chat_id: document.getElementById('setting-chat-id').value.trim(),
+        reminder_morning: document.getElementById('setting-reminder-morning').value,
+        reminder_evening: document.getElementById('setting-reminder-evening').value,
+        google_webhook_url: document.getElementById('setting-google-webhook').value.trim()
+      };
+
+      try {
+        const res = await fetch('/api/settings', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast("Pengaturan berhasil disimpan! Sistem siap digunakan.");
+          loadStats();
+          loadUsers();
+        }
+      } catch (err) {
+        showToast("Gagal menyimpan pengaturan", "error");
+      }
+    }
+
+    async function testTelegramAlert() {
+      try {
+        const res = await fetch('/api/test-reminder', { method: 'POST' });
+        const data = await res.json();
+        if (data.success) {
+          showToast("Pesan pengujian berhasil dikirim ke Telegram!");
+        } else {
+          showToast("Gagal mengirim ke Telegram. Pastikan Chat ID & Token terisi.", "error");
+        }
+      } catch (err) {
+        showToast("Gagal mengirim pengujian", "error");
+      }
+    }
+
+    // Google Apps Script Source Multi-User
+    const GOOGLE_SCRIPT_SOURCE = `function doPost(e) {
+  try {
+    var data = JSON.parse(e.postData.contents);
+    var action = data.action;
+    var userName = data.user_name || "Umum";
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+
+    // 1. Tes Koneksi
+    if (action === "test") {
+      return ContentService.createTextOutput(JSON.stringify({
+        status: "success",
+        message: "Koneksi Google Sheets & Drive Berhasil!",
+        sheet_name: ss.getName()
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 2. Tambah Catatan Kerja Harian
+    if (action === "add_worklog") {
+      var logSheet = ss.getSheetByName("Laporan Harian");
+      if (!logSheet) {
+        logSheet = ss.insertSheet("Laporan Harian");
+        logSheet.appendRow(["Nama Pegawai", "Tanggal", "Jam Mulai", "Jam Selesai", "Uraian Aktivitas", "Output / Hasil", "Pemberi Tugas", "Status", "Kendala", "Link Bukti Drive"]);
+        logSheet.getRange("A1:J1").setFontWeight("bold").setBackground("#1e40af").setFontColor("#ffffff");
+      }
+      logSheet.appendRow([
+        userName,
+        data.date || "",
+        data.start_time || "",
+        data.end_time || "",
+        data.activity_name || "",
+        data.output || "",
+        data.assigned_by || "",
+        data.status || "Selesai",
+        data.obstacles || "",
+        data.drive_url || ""
+      ]);
+      return ContentService.createTextOutput(JSON.stringify({ status: "success" })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 3. Upload & Backup Bukti ke Folder Google Drive (Unik by Nama Pegawai)
+    if (action === "upload_evidence") {
+      var dateStr = data.date || Utilities.formatDate(new Date(), "GMT+7", "yyyy-MM-dd");
+      var filename = data.filename || "file_bukti";
+      var base64Data = data.base64_data;
+      var mimeType = data.mime_type || "application/octet-stream";
+      var caption = data.caption || "";
+
+      // Folder Hirarki: Laporan_Kerja / <Nama Pegawai> / <Tanggal>
+      var rootFolders = DriveApp.getFoldersByName("Laporan_Kerja");
+      var rootFolder = rootFolders.hasNext() ? rootFolders.next() : DriveApp.createFolder("Laporan_Kerja");
+
+      var userFolders = rootFolder.getFoldersByName(userName);
+      var userFolder = userFolders.hasNext() ? userFolders.next() : rootFolder.createFolder(userName);
+
+      var dateFolders = userFolder.getFoldersByName(dateStr);
+      var targetFolder = dateFolders.hasNext() ? dateFolders.next() : userFolder.createFolder(dateStr);
+
+      var decoded = Utilities.base64Decode(base64Data);
+      var blob = Utilities.newBlob(decoded, mimeType, filename);
+      var file = targetFolder.createFile(blob);
+      if (caption) file.setDescription(caption);
+
+      return ContentService.createTextOutput(JSON.stringify({
+        status: "success",
+        file_id: file.getId(),
+        file_url: file.getUrl(),
+        folder_url: targetFolder.getUrl()
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 4. Tambah Tugas & Deadline
+    if (action === "add_task") {
+      var taskSheet = ss.getSheetByName("Daftar Tugas");
+      if (!taskSheet) {
+        taskSheet = ss.insertSheet("Daftar Tugas");
+        taskSheet.appendRow(["ID", "Nama Pegawai", "Waktu Diterima", "Judul Tugas", "Batas Waktu (Deadline)", "Prioritas", "Instruksi Dari", "Status", "Keterangan"]);
+        taskSheet.getRange("A1:I1").setFontWeight("bold").setBackground("#1e40af").setFontColor("#ffffff");
+      }
+      taskSheet.appendRow([
+        data.id || "",
+        userName,
+        data.received_at || "",
+        data.title || "",
+        data.deadline || "",
+        data.priority || "Sedang",
+        data.received_from || "",
+        data.status || "Pending",
+        data.description || ""
+      ]);
+      return ContentService.createTextOutput(JSON.stringify({ status: "success" })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    return ContentService.createTextOutput(JSON.stringify({ status: "error", message: "Aksi tidak dikenal" })).setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({ status: "error", error: err.toString() })).setMimeType(ContentService.MimeType.JSON);
+  }
+}`;
+
+    function openGoogleGuideModal() {
+      document.getElementById('google-apps-script-code').value = GOOGLE_SCRIPT_SOURCE;
+      document.getElementById('modal-google-guide').classList.remove('hidden');
+    }
+
+    function closeGoogleGuideModal() {
+      document.getElementById('modal-google-guide').classList.add('hidden');
+    }
+
+    function copyGoogleScript() {
+      navigator.clipboard.writeText(GOOGLE_SCRIPT_SOURCE).then(() => {
+        const btnText = document.getElementById('btn-copy-script-text');
+        btnText.textContent = "Tersalin ke Clipboard! ✅";
+        setTimeout(() => { btnText.textContent = "Salin Kode Script"; }, 2500);
+        showToast("Script Google Apps Script Multi-User berhasil disalin!");
+      });
+    }
+
+    async function testGoogleSync() {
+      showToast("Sedang menguji koneksi ke Google...", "info");
+      try {
+        const res = await fetch('/api/test-google-sync', { method: 'POST' });
+        const data = await res.json();
+        if (data.status === 'success') {
+          showToast(`Berhasil terhubung ke: "${data.sheet_name || 'Google Sheets'}"!`);
+          loadStats();
+        } else {
+          showToast(`Gagal terhubung: ${data.message || data.error || 'Periksa kembali URL Webhook Anda'}`, "error");
+        }
+      } catch (err) {
+        showToast("Gagal melakukan pengujian koneksi ke Google", "error");
+      }
+    }
+
+    // Utilities
+    function escapeHtml(text) {
+      if (!text) return '';
+      return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function formatFileSize(bytes) {
+      if (!bytes) return '0 B';
+      const k = 1024;
+      const sizes = ['B', 'KB', 'MB', 'GB'];
+      const i = Math.floor(Math.log(bytes) / Math.log(k));
+      return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+    }
+  </script>
+</body>
+</html>
