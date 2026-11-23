@@ -426,6 +426,86 @@ def update_worklog_drive_url(log_id: int, drive_url: str):
     conn.commit()
     conn.close()
 
+def get_evidence_urls_for_worklog(worklog_id: int) -> List[str]:
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT drive_url FROM evidence_files WHERE worklog_id = ? AND drive_url IS NOT NULL AND drive_url != ''", (worklog_id,))
+    rows = cursor.fetchall()
+    conn.close()
+    urls = []
+    for r in rows:
+        u = r["drive_url"].strip()
+        if u and u not in urls:
+            urls.append(u)
+    return urls
+
+def consolidate_worklog_drive_urls(worklog_id: int) -> str:
+    urls = get_evidence_urls_for_worklog(worklog_id)
+    combined = "\n".join(urls) if urls else ""
+    update_worklog_drive_url(worklog_id, combined)
+    return combined
+
+def complete_task_and_create_worklog(task_id: int, user_name: str = "", telegram_id: str = "") -> Optional[Dict[str, Any]]:
+    task = get_task(task_id)
+    if not task:
+        return None
+
+    update_task_status(task_id, "Selesai")
+    
+    # Resolve owner
+    owner_name = user_name or task.get("user_name") or "Umum"
+    owner_tg = telegram_id or task.get("telegram_id") or ""
+    if not owner_name or owner_name == "Umum":
+        if owner_tg:
+            u = get_user_by_telegram_id(owner_tg)
+            if u:
+                owner_name = u["full_name"]
+
+    now = datetime.now()
+    today_str = now.strftime("%Y-%m-%d")
+    current_time_str = now.strftime("%H:%M")
+
+    # Check if a worklog for this task already exists today
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT id FROM worklogs WHERE task_id = ? AND date = ?", (task_id, today_str))
+    existing_log = cursor.fetchone()
+    conn.close()
+
+    if existing_log:
+        log_id = existing_log["id"]
+        is_new = False
+    else:
+        task_desc = (task.get("description") or "").strip()
+        output_desc = f"Penyelesaian tugas: {task['title']}"
+        if task_desc:
+            output_desc += f" ({task_desc})"
+
+        log_id = create_worklog(
+            date=today_str,
+            activity_name=f"Menyelesaikan tugas: {task['title']}",
+            output=output_desc,
+            start_time=current_time_str,
+            end_time="",
+            assigned_by=task.get("received_from") or "",
+            status="Selesai",
+            task_id=task_id,
+            telegram_id=owner_tg,
+            user_name=owner_name
+        )
+        is_new = True
+
+    updated_task = get_task(task_id)
+    worklog = get_worklog(log_id)
+    return {
+        "task": updated_task,
+        "worklog": worklog,
+        "worklog_id": log_id,
+        "is_new_worklog": is_new,
+        "user_name": owner_name,
+        "date": today_str
+    }
+
 # Settings Helpers
 def get_setting(key: str, default: str = "") -> str:
     conn = get_db()

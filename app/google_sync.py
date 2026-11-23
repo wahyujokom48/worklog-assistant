@@ -49,6 +49,7 @@ async def sync_worklog_to_google(worklog: Dict[str, Any], drive_url: str = ""):
         return
     payload = {
         "action": "add_worklog",
+        "id": worklog.get("id", ""),
         "user_name": worklog.get("user_name", "Umum"),
         "date": worklog.get("date", ""),
         "start_time": worklog.get("start_time", ""),
@@ -59,6 +60,32 @@ async def sync_worklog_to_google(worklog: Dict[str, Any], drive_url: str = ""):
         "status": worklog.get("status", "Selesai"),
         "obstacles": worklog.get("obstacles", ""),
         "drive_url": drive_url
+    }
+    return await send_to_google(payload)
+
+async def update_worklog_evidence_in_google(worklog_id: int, activity_name: str, date: str, user_name: str, drive_url: str):
+    webhook_url = get_google_webhook_url()
+    if not webhook_url:
+        return
+    payload = {
+        "action": "update_worklog_evidence",
+        "worklog_id": worklog_id,
+        "user_name": user_name or "Umum",
+        "date": date or "",
+        "activity_name": activity_name or "",
+        "drive_url": drive_url or ""
+    }
+    return await send_to_google(payload)
+
+async def update_task_status_in_google(task_id: int, status: str, user_name: str = "Umum"):
+    webhook_url = get_google_webhook_url()
+    if not webhook_url:
+        return
+    payload = {
+        "action": "update_task_status",
+        "id": task_id,
+        "user_name": user_name or "Umum",
+        "status": status
     }
     return await send_to_google(payload)
 

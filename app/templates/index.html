@@ -751,11 +751,14 @@
           <textarea id="google-apps-script-code" readonly rows="12" class="w-full text-[11px] font-mono bg-slate-900 text-emerald-400 p-3 rounded-xl border border-slate-700 focus:outline-none"></textarea>
         </div>
 
-        <div class="p-3 bg-blue-50 border border-blue-200 rounded-xl text-blue-900 text-xs space-y-1">
-          <p class="font-bold">✨ Folder Google Drive Otomatis Tersusun Rapi by Nama Pegawai:</p>
-          <code class="block bg-blue-100/70 p-2 rounded text-[11px] font-mono">
-            Drive Saya / Laporan_Kerja / &lt;Nama_Pegawai&gt; / &lt;Tanggal&gt; / &lt;file_bukti&gt;
-          </code>
+        <div class="p-3 bg-blue-50 border border-blue-200 rounded-xl text-blue-900 text-xs space-y-2">
+          <p class="font-bold text-blue-950">✨ Fitur Baru Google Sheets & Drive Multi-User:</p>
+          <ul class="list-disc list-inside space-y-1 text-[11px] text-blue-900">
+            <li><strong>Pemisahan Tab Otomatis:</strong> Setiap pegawai memiliki sheet terpisah (<code>Laporan - Nama Pegawai</code> & <code>Tugas - Nama Pegawai</code>). Data tidak lagi bercampur.</li>
+            <li><strong>Penggabungan Bukti Susulan:</strong> Bukti foto yang diupload menyusul otomatis terhubung dan link Drive-nya tergabung di baris kegiatan yang sama.</li>
+            <li><strong>Tugas Selesai Otomatis Jadi Laporan:</strong> Saat tugas diselesaikan, otomatis tercatat di sheet Laporan hari tersebut.</li>
+            <li><strong>Hirarki Folder Google Drive Rapi:</strong> <code>Laporan_Kerja / &lt;Nama_Pegawai&gt; / &lt;Tanggal&gt; / &lt;file_bukti&gt;</code></li>
+          </ul>
         </div>
       </div>
 
@@ -1416,12 +1419,18 @@
 
     async function toggleTaskStatus(id, newStatus) {
       try {
-        await fetch(`/api/tasks/${id}/status`, {
+        const res = await fetch(`/api/tasks/${id}/status`, {
           method: 'PATCH',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({ status: newStatus })
         });
-        showToast(`Tugas ditandai ${newStatus}`);
+        const data = await res.json();
+        if (newStatus === 'Selesai') {
+          showToast("Tugas selesai & otomatis masuk ke Laporan Harian hari ini!");
+          loadWorklogs();
+        } else {
+          showToast(`Tugas ditandai ${newStatus}`);
+        }
         loadTasks();
         loadStats();
       } catch (err) {
@@ -1617,12 +1626,12 @@
       }
     }
 
-    // Google Apps Script Source Multi-User
+    // Google Apps Script Source Multi-User (Tab Terpisah & Penggabungan Bukti)
     const GOOGLE_SCRIPT_SOURCE = `function doPost(e) {
   try {
     var data = JSON.parse(e.postData.contents);
     var action = data.action;
-    var userName = data.user_name || "Umum";
+    var userName = (data.user_name || "Umum").trim();
     var ss = SpreadsheetApp.getActiveSpreadsheet();
 
     // 1. Tes Koneksi
@@ -1634,16 +1643,46 @@
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
-    // 2. Tambah Catatan Kerja Harian
-    if (action === "add_worklog") {
-      var logSheet = ss.getSheetByName("Laporan Harian");
-      if (!logSheet) {
-        logSheet = ss.insertSheet("Laporan Harian");
-        logSheet.appendRow(["Nama Pegawai", "Tanggal", "Jam Mulai", "Jam Selesai", "Uraian Aktivitas", "Output / Hasil", "Pemberi Tugas", "Status", "Kendala", "Link Bukti Drive"]);
-        logSheet.getRange("A1:J1").setFontWeight("bold").setBackground("#1e40af").setFontColor("#ffffff");
+    // Helper: Mendapatkan atau membuat sheet Laporan per Pegawai
+    function getOrCreateWorklogSheet(name) {
+      var sheetTitle = "Laporan - " + name;
+      var sheet = ss.getSheetByName(sheetTitle);
+      if (!sheet) {
+        sheet = ss.insertSheet(sheetTitle);
+        sheet.appendRow([
+          "Tanggal", "Jam Mulai", "Jam Selesai", "Uraian Aktivitas",
+          "Output / Hasil", "Pemberi Tugas", "Status", "Kendala", "Link Bukti Drive", "Worklog ID"
+        ]);
+        sheet.getRange("A1:J1").setFontWeight("bold").setBackground("#1e40af").setFontColor("#ffffff");
+        sheet.setFrozenRows(1);
+        sheet.setColumnWidth(4, 250); // Uraian Aktivitas
+        sheet.setColumnWidth(5, 200); // Output
+        sheet.setColumnWidth(9, 250); // Link Drive
       }
+      return sheet;
+    }
+
+    // Helper: Mendapatkan atau membuat sheet Tugas per Pegawai
+    function getOrCreateTaskSheet(name) {
+      var sheetTitle = "Tugas - " + name;
+      var sheet = ss.getSheetByName(sheetTitle);
+      if (!sheet) {
+        sheet = ss.insertSheet(sheetTitle);
+        sheet.appendRow([
+          "ID Tugas", "Waktu Diterima", "Judul Tugas", "Batas Waktu (Deadline)",
+          "Prioritas", "Instruksi Dari", "Status", "Keterangan"
+        ]);
+        sheet.getRange("A1:H1").setFontWeight("bold").setBackground("#0f766e").setFontColor("#ffffff");
+        sheet.setFrozenRows(1);
+        sheet.setColumnWidth(3, 250); // Judul Tugas
+      }
+      return sheet;
+    }
+
+    // 2. Tambah Catatan Kerja Harian (Tersimpan di Sheet Pegawai Masing-Masing)
+    if (action === "add_worklog") {
+      var logSheet = getOrCreateWorklogSheet(userName);
       logSheet.appendRow([
-        userName,
         data.date || "",
         data.start_time || "",
         data.end_time || "",
@@ -1652,12 +1691,72 @@
         data.assigned_by || "",
         data.status || "Selesai",
         data.obstacles || "",
-        data.drive_url || ""
+        data.drive_url || "",
+        data.id ? String(data.id) : ""
       ]);
       return ContentService.createTextOutput(JSON.stringify({ status: "success" })).setMimeType(ContentService.MimeType.JSON);
     }
 
-    // 3. Upload & Backup Bukti ke Folder Google Drive (Unik by Nama Pegawai)
+    // 3. Update Bukti Dukung yang Menyusul (Gabungkan Link Foto ke Baris Kegiatan yang Sama)
+    if (action === "update_worklog_evidence") {
+      var logSheet = getOrCreateWorklogSheet(userName);
+      var lastRow = logSheet.getLastRow();
+      var targetRow = -1;
+      var newUrl = data.drive_url || "";
+
+      if (lastRow > 1) {
+        var values = logSheet.getRange(2, 1, lastRow - 1, 10).getValues();
+        var searchId = data.worklog_id ? String(data.worklog_id) : "";
+        var searchDate = data.date || "";
+        var searchAct = (data.activity_name || "").toLowerCase().trim();
+
+        // Cari berdasarkan Worklog ID (Kolom J / index 9)
+        if (searchId) {
+          for (var i = values.length - 1; i >= 0; i--) {
+            if (String(values[i][9]) === searchId) {
+              targetRow = i + 2;
+              break;
+            }
+          }
+        }
+        // Jika belum ketemu, cari berdasarkan Tanggal dan Uraian
+        if (targetRow === -1 && searchAct) {
+          for (var j = values.length - 1; j >= 0; j--) {
+            var rowDate = values[j][0] ? String(values[j][0]) : "";
+            var rowAct = values[j][3] ? String(values[j][3]).toLowerCase().trim() : "";
+            if (rowDate.indexOf(searchDate) !== -1 && (rowAct === searchAct || rowAct.indexOf(searchAct) !== -1 || searchAct.indexOf(rowAct) !== -1)) {
+              targetRow = j + 2;
+              break;
+            }
+          }
+        }
+      }
+
+      if (targetRow !== -1) {
+        var cell = logSheet.getRange(targetRow, 9); // Kolom I: Link Bukti Drive
+        var existingVal = cell.getValue() ? String(cell.getValue()) : "";
+        var finalUrl = newUrl;
+        if (existingVal && existingVal.indexOf(newUrl) === -1) {
+          finalUrl = existingVal + "\\n" + newUrl;
+        }
+        cell.setValue(finalUrl);
+        cell.setWrap(true);
+        return ContentService.createTextOutput(JSON.stringify({ status: "success", updated_row: targetRow })).setMimeType(ContentService.MimeType.JSON);
+      } else {
+        logSheet.appendRow([
+          data.date || Utilities.formatDate(new Date(), "GMT+7", "yyyy-MM-dd"),
+          "", "",
+          data.activity_name || "Bukti dukung kegiatan",
+          "Terdokumentasi dalam berkas bukti",
+          "", "Selesai", "",
+          newUrl,
+          data.worklog_id ? String(data.worklog_id) : ""
+        ]);
+        return ContentService.createTextOutput(JSON.stringify({ status: "success", note: "Baris baru dibuat" })).setMimeType(ContentService.MimeType.JSON);
+      }
+    }
+
+    // 4. Upload & Backup Bukti ke Folder Google Drive (Unik by Nama Pegawai -> Tanggal)
     if (action === "upload_evidence") {
       var dateStr = data.date || Utilities.formatDate(new Date(), "GMT+7", "yyyy-MM-dd");
       var filename = data.filename || "file_bukti";
@@ -1688,17 +1787,11 @@
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
-    // 4. Tambah Tugas & Deadline
+    // 5. Tambah Tugas & Deadline (Tersimpan di Sheet Tugas Pegawai)
     if (action === "add_task") {
-      var taskSheet = ss.getSheetByName("Daftar Tugas");
-      if (!taskSheet) {
-        taskSheet = ss.insertSheet("Daftar Tugas");
-        taskSheet.appendRow(["ID", "Nama Pegawai", "Waktu Diterima", "Judul Tugas", "Batas Waktu (Deadline)", "Prioritas", "Instruksi Dari", "Status", "Keterangan"]);
-        taskSheet.getRange("A1:I1").setFontWeight("bold").setBackground("#1e40af").setFontColor("#ffffff");
-      }
+      var taskSheet = getOrCreateTaskSheet(userName);
       taskSheet.appendRow([
         data.id || "",
-        userName,
         data.received_at || "",
         data.title || "",
         data.deadline || "",
@@ -1707,6 +1800,27 @@
         data.status || "Pending",
         data.description || ""
       ]);
+      return ContentService.createTextOutput(JSON.stringify({ status: "success" })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 6. Update Status Tugas (Pending -> Selesai)
+    if (action === "update_task_status") {
+      var taskSheet = getOrCreateTaskSheet(userName);
+      var lastRow = taskSheet.getLastRow();
+      if (lastRow > 1) {
+        var values = taskSheet.getRange(2, 1, lastRow - 1, 8).getValues();
+        var searchId = String(data.id || "");
+        for (var k = 0; k < values.length; k++) {
+          if (String(values[k][0]) === searchId) {
+            var rowIdx = k + 2;
+            taskSheet.getRange(rowIdx, 7).setValue(data.status || "Selesai"); // Kolom G: Status
+            if (data.status === "Selesai") {
+              taskSheet.getRange(rowIdx, 1, 1, 8).setBackground("#f0fdf4");
+            }
+            break;
+          }
+        }
+      }
       return ContentService.createTextOutput(JSON.stringify({ status: "success" })).setMimeType(ContentService.MimeType.JSON);
     }
 

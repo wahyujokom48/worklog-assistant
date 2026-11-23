@@ -25,10 +25,12 @@ from app.db import (
     get_worklogs_by_date, create_worklog, get_worklog, delete_worklog,
     create_evidence, get_evidences_by_date, delete_evidence, get_evidence, update_evidence_worklog,
     get_setting, set_setting, update_evidence_drive_url, update_worklog_drive_url,
-    get_all_users, get_or_create_user, get_user_by_name, delete_user
+    get_all_users, get_or_create_user, get_user_by_name, delete_user,
+    complete_task_and_create_worklog, consolidate_worklog_drive_urls, get_evidence_urls_for_worklog
 )
 from app.google_sync import (
-    sync_task_to_google, sync_worklog_to_google, upload_evidence_to_google_drive, send_to_google
+    sync_task_to_google, sync_worklog_to_google, upload_evidence_to_google_drive, send_to_google,
+    update_task_status_in_google, update_worklog_evidence_in_google
 )
 from app.export_service import (
     generate_daily_text_summary, generate_excel_report, generate_zip_bundle, format_date_id
@@ -230,7 +232,29 @@ async def add_task(payload: TaskCreate):
 
 @app.patch("/api/tasks/{task_id}/status")
 async def update_task_status_endpoint(task_id: int, payload: TaskStatusUpdate):
+    if payload.status == "Selesai":
+        res = complete_task_and_create_worklog(task_id)
+        if res:
+            try:
+                await update_task_status_in_google(task_id, "Selesai", res["user_name"])
+                if res.get("is_new_worklog") and res.get("worklog"):
+                    await sync_worklog_to_google(res["worklog"])
+            except Exception as e:
+                logger.debug(f"Google sync task completion error: {e}")
+            return {
+                "success": True,
+                "completed": True,
+                "worklog_id": res["worklog_id"],
+                "message": f"Tugas #{task_id} selesai & otomatis dicatat ke Laporan Harian (#{res['worklog_id']})"
+            }
+
     update_task_status(task_id, payload.status)
+    task = get_task(task_id)
+    if task:
+        try:
+            await update_task_status_in_google(task_id, payload.status, task.get("user_name") or "Umum")
+        except Exception:
+            pass
     return {"success": True}
 
 @app.delete("/api/tasks/{task_id}")
@@ -353,20 +377,32 @@ async def upload_evidence(
         )
         if drive_url:
             update_evidence_drive_url(ev_id, drive_url)
-            update_worklog_drive_url(assigned_worklog_id, drive_url)
+        
+        # Consolidate all evidence drive urls for this worklog
+        combined_urls = consolidate_worklog_drive_urls(assigned_worklog_id)
 
-        # Only create a new worklog row in Google Sheets if this was a new standalone worklog
-        if not worklog_id:
+        # If this is follow-up evidence for an existing worklog, update the Google Sheet row!
+        if worklog_id:
+            await update_worklog_evidence_in_google(
+                worklog_id=assigned_worklog_id,
+                activity_name=act_name,
+                date=target_date,
+                user_name=user_name or "Umum",
+                drive_url=combined_urls or drive_url
+            )
+        else:
+            # Standalone worklog created from evidence
             await sync_worklog_to_google({
+                "id": assigned_worklog_id,
                 "user_name": user_name or "Umum",
                 "date": target_date,
                 "activity_name": act_name,
                 "output": "Terlampir berkas bukti fisik/digital",
                 "start_time": datetime.now().strftime("%H:%M"),
                 "status": "Selesai"
-            }, drive_url=drive_url or "")
+            }, drive_url=combined_urls or drive_url or "")
     except Exception as e:
-        logger.debug(f"Google Drive upload error: {e}")
+        logger.debug(f"Google Drive upload / sync error: {e}")
 
     return {
         "success": True,
@@ -379,10 +415,20 @@ async def upload_evidence(
 @app.patch("/api/evidences/{ev_id}/link")
 async def link_evidence_endpoint(ev_id: int, payload: LinkEvidenceRequest):
     update_evidence_worklog(ev_id, payload.worklog_id)
-    ev = get_evidence(ev_id)
-    if ev and ev.get("drive_url"):
-        update_worklog_drive_url(payload.worklog_id, ev["drive_url"])
-    return {"success": True}
+    combined_url = consolidate_worklog_drive_urls(payload.worklog_id)
+    target_log = get_worklog(payload.worklog_id)
+    if target_log:
+        try:
+            await update_worklog_evidence_in_google(
+                worklog_id=payload.worklog_id,
+                activity_name=target_log["activity_name"],
+                date=target_log["date"],
+                user_name=target_log.get("user_name") or "Umum",
+                drive_url=combined_url
+            )
+        except Exception as e:
+            logger.debug(f"Google sync evidence link error: {e}")
+    return {"success": True, "combined_drive_url": combined_url}
 
 @app.get("/api/evidences")
 async def list_evidences(date: Optional[str] = None, user_name: Optional[str] = None):

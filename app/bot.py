@@ -16,9 +16,13 @@ from app.db import (
     create_worklog, create_evidence, get_worklogs_by_date, get_worklog, delete_worklog,
     get_evidence, update_evidence_worklog,
     set_setting, get_setting, update_evidence_drive_url, update_worklog_drive_url,
-    get_or_create_user, get_all_users, get_user_by_telegram_id
+    get_or_create_user, get_all_users, get_user_by_telegram_id,
+    complete_task_and_create_worklog, consolidate_worklog_drive_urls, get_evidence_urls_for_worklog
 )
-from app.google_sync import sync_task_to_google, sync_worklog_to_google, upload_evidence_to_google_drive
+from app.google_sync import (
+    sync_task_to_google, sync_worklog_to_google, upload_evidence_to_google_drive,
+    update_task_status_in_google, update_worklog_evidence_in_google
+)
 from app.export_service import generate_daily_text_summary, format_date_id
 
 logger = logging.getLogger(__name__)
@@ -257,10 +261,32 @@ async def callback_query_handler(update: Update, context: ContextTypes.DEFAULT_T
 
     if data.startswith("done_"):
         task_id = int(data.split("_")[1])
-        update_task_status(task_id, "Selesai")
-        task = get_task(task_id)
-        title = task["title"] if task else f"#{task_id}"
-        await query.edit_message_text(f"🎉 *Hebat! Tugas #{task_id} selesai!*\n`{title}` telah ditandai Selesai.", parse_mode="Markdown")
+        chat_id = str(update.effective_chat.id)
+        full_name = update.effective_user.full_name or update.effective_user.first_name or f"User_{chat_id}"
+        user = get_or_create_user(chat_id, full_name, update.effective_user.username or "")
+
+        res = complete_task_and_create_worklog(task_id, user_name=user["full_name"], telegram_id=chat_id)
+        if res:
+            task = res["task"]
+            worklog_id = res["worklog_id"]
+            try:
+                await update_task_status_in_google(task_id, "Selesai", user["full_name"])
+                if res.get("is_new_worklog") and res.get("worklog"):
+                    await sync_worklog_to_google(res["worklog"])
+            except Exception as e:
+                logger.debug(f"Google sync on done error: {e}")
+
+            msg = (
+                f"🎉 *Hebat! Tugas #{task_id} Berhasil Selesai!*\n"
+                f"📌 `{task['title']}`\n\n"
+                f"✅ *Otomatis Tercatat ke Laporan Harian:* ID #{worklog_id}\n"
+                f"👤 *Pegawai:* {user['full_name']}\n\n"
+                f"📸 *Lampirkan Bukti Dukung:*\n"
+                f"Kirim foto/dokumen sekarang dan tulis `#{worklog_id}` di caption (atau reply pesan ini), bukti akan otomatis tersimpan rapi sesuai nama & tugas Anda!"
+            )
+            await query.edit_message_text(msg, parse_mode="Markdown")
+        else:
+            await query.edit_message_text(f"❌ Data tugas #{task_id} tidak ditemukan.")
 
     elif data.startswith("linkev_"):
         parts = data.split("_")
@@ -283,18 +309,33 @@ async def callback_query_handler(update: Update, context: ContextTypes.DEFAULT_T
             # Link evidence to target worklog
             update_evidence_worklog(ev_id, target_log_id)
 
-            # Update drive url on target worklog if available
-            if ev.get("drive_url") and not target_log.get("drive_url"):
-                update_worklog_drive_url(target_log_id, ev["drive_url"])
+            # Consolidate all drive URLs for this worklog
+            combined_urls = consolidate_worklog_drive_urls(target_log_id)
+
+            # Update Google Sheet row with consolidated drive URLs
+            chat_id = str(update.effective_chat.id)
+            user = get_user_by_telegram_id(chat_id)
+            u_name = user["full_name"] if user else (target_log.get("user_name") or "Umum")
+            try:
+                await update_worklog_evidence_in_google(
+                    worklog_id=target_log_id,
+                    activity_name=target_log["activity_name"],
+                    date=target_log["date"],
+                    user_name=u_name,
+                    drive_url=combined_urls
+                )
+            except Exception as e:
+                logger.debug(f"Google sync evidence link error: {e}")
 
             # Delete the temporary redundant worklog created for this evidence
             if old_log_id and old_log_id != target_log_id:
                 delete_worklog(old_log_id)
 
             await query.edit_message_text(
-                f"✅ *Bukti Berhasil Ditautkan!*\n\n"
+                f"✅ *Bukti Berhasil Ditautkan & Digabungkan!*\n\n"
                 f"📄 Berkas: `{ev['original_name']}`\n"
-                f"📋 Terhubung ke kegiatan: *#{target_log_id} {target_log['activity_name']}*\n\n"
+                f"📋 Terhubung ke kegiatan: *#{target_log_id} {target_log['activity_name']}*\n"
+                f"☁️ Google Drive & Sheet telah diperbarui rapi atas nama *{u_name}*.\n\n"
                 f"_Bukti telah digabungkan ke catatan kegiatan Anda._",
                 parse_mode="Markdown"
             )
@@ -315,8 +356,33 @@ async def complete_task_command(update: Update, context: ContextTypes.DEFAULT_TY
         return
     try:
         task_id = int(context.args[0].replace("#", ""))
-        update_task_status(task_id, "Selesai")
-        await update.message.reply_text(f"✅ Tugas #{task_id} berhasil ditandai *Selesai*!", parse_mode="Markdown")
+        chat_id = str(update.effective_chat.id)
+        full_name = update.effective_user.full_name or update.effective_user.first_name or f"User_{chat_id}"
+        user = get_or_create_user(chat_id, full_name, update.effective_user.username or "")
+
+        res = complete_task_and_create_worklog(task_id, user_name=user["full_name"], telegram_id=chat_id)
+        if not res:
+            await update.message.reply_text(f"❌ Tugas #{task_id} tidak ditemukan.", parse_mode="Markdown")
+            return
+
+        task = res["task"]
+        worklog_id = res["worklog_id"]
+        try:
+            await update_task_status_in_google(task_id, "Selesai", user["full_name"])
+            if res.get("is_new_worklog") and res.get("worklog"):
+                await sync_worklog_to_google(res["worklog"])
+        except Exception as e:
+            logger.debug(f"Google sync on /selesai error: {e}")
+
+        msg = (
+            f"🎉 *Hebat! Tugas #{task_id} Berhasil Selesai!*\n"
+            f"📌 `{task['title']}`\n\n"
+            f"✅ *Otomatis Tercatat ke Laporan Harian:* ID #{worklog_id}\n"
+            f"👤 *Pegawai:* {user['full_name']}\n\n"
+            f"📸 *Lampirkan Bukti Dukung:*\n"
+            f"Kirim foto/dokumen sekarang dan tulis `#{worklog_id}` di caption (atau reply pesan ini), bukti akan langsung tersimpan rapi sesuai nama & tugas Anda!"
+        )
+        await update.message.reply_text(msg, parse_mode="Markdown")
     except ValueError:
         await update.message.reply_text("ID tugas harus berupa angka. Contoh: `/selesai 1`", parse_mode="Markdown")
 
@@ -560,16 +626,29 @@ async def file_evidence_handler(update: Update, context: ContextTypes.DEFAULT_TY
         )
         if drive_url:
             update_evidence_drive_url(ev_id, drive_url)
-            update_worklog_drive_url(target_worklog_id, drive_url)
+
+        combined_drive_url = consolidate_worklog_drive_urls(target_worklog_id)
+
+        # Sync update to Google Sheets row
+        try:
+            await update_worklog_evidence_in_google(
+                worklog_id=target_worklog_id,
+                activity_name=target_worklog["activity_name"],
+                date=target_worklog["date"],
+                user_name=user_name,
+                drive_url=combined_drive_url or drive_url
+            )
+        except Exception as e:
+            logger.debug(f"Google sync update evidence error: {e}")
 
         reply = (
-            f"📎 *Bukti Dukung Berhasil Ditautkan! (ID: #{target_worklog_id})*\n\n"
+            f"📎 *Bukti Dukung Berhasil Ditautkan & Digabungkan! (ID: #{target_worklog_id})*\n\n"
             f"👤 *Pegawai:* {user_name}\n"
             f"📋 *Kegiatan:* {target_worklog['activity_name']}\n"
             f"📄 *Berkas:* `{original_name}`\n"
             f"📂 *Folder:* `Laporan_Kerja/{user_name}/{today_str}/`\n"
             + (f"☁️ *Google Drive:* [Buka File di Drive]({drive_url})\n" if drive_url else "")
-            + f"\n_Berkas bukti ini telah terhubung ke catatan kegiatan yang Anda tulis sebelumnya._"
+            + f"\n_Berkas bukti ini telah digabungkan ke catatan kegiatan di Google Drive & Google Sheet Anda._"
         )
         await message.reply_text(reply, parse_mode="Markdown")
         return
@@ -612,10 +691,12 @@ async def file_evidence_handler(update: Update, context: ContextTypes.DEFAULT_TY
 
     if drive_url:
         update_evidence_drive_url(ev_id, drive_url)
-        update_worklog_drive_url(worklog_id, drive_url)
+
+    combined_drive_url = consolidate_worklog_drive_urls(worklog_id)
 
     try:
         await sync_worklog_to_google({
+            "id": worklog_id,
             "user_name": user_name,
             "date": today_str,
             "activity_name": activity_name,
@@ -623,7 +704,7 @@ async def file_evidence_handler(update: Update, context: ContextTypes.DEFAULT_TY
             "start_time": current_time_str,
             "assigned_by": assigned_val,
             "status": "Selesai"
-        }, drive_url=drive_url or "")
+        }, drive_url=combined_drive_url or drive_url or "")
     except Exception as e:
         logger.debug(f"Google sync worklog error: {e}")
 
