@@ -1,57 +1,53 @@
-# Panduan Deploy 24/7 ke Netlify + Google Cloud Console (OAuth2)
+# Panduan Deploy 24/7 ke Netlify (Gratis, Tanpa Supabase/Database Tambahan)
 
-Proyek ini sudah dimigrasi ke arsitektur **Netlify Functions + Postgres + Telegram Webhook 24/7 + Hybrid Gemini AI + Google Cloud API (Sheets & Drive)**.
+Semua data (Laporan Harian, Daftar Tugas, Bukti Dukung, Pegawai) langsung disimpan & dibaca dari **Google Sheets**, dan semua foto/dokumen bukti langsung masuk ke **Google Drive**.
 
 ---
 
 ## 1. Siapkan Google Cloud Console (Gmail Pribadi — OAuth2)
 
 1. Buka [Google Cloud Console](https://console.cloud.google.com/) → buat project baru (mis. `worklog-assistant`).
-2. Masuk **APIs & Services → Library**, lalu aktifkan 2 API berikut:
+2. Masuk **APIs & Services → Library**, aktifkan 2 API:
    - **Google Sheets API**
    - **Google Drive API**
 3. Masuk **APIs & Services → OAuth consent screen**:
-   - Pilih **External** → isi nama aplikasi & email Anda.
-   - Di bagian **Test users**, tambahkan alamat email Gmail Anda (wajib jika status masih *Testing*).
+   - Pilih **External** → isi nama app & email Anda.
+   - Di bagian **Test users**, tambahkan alamat **email Gmail Anda**.
 4. Masuk **APIs & Services → Credentials → Create Credentials → OAuth client ID**:
-   - Application type: **Web application**
-   - **Authorized redirect URIs**: tambahkan
+   - Tipe: **Web application**
+   - **Authorized redirect URIs**:
      `https://<domain-netlify-anda>.netlify.app/api/google/oauth-callback`
    - Salin **Client ID** dan **Client Secret**.
 5. Buat 1 Google Spreadsheet baru di [sheets.new](https://sheets.new), salin **Spreadsheet ID** dari URL (`docs.google.com/spreadsheets/d/<ID_INI>/edit`).
 
 ---
 
-## 2. Deploy ke Netlify & Atur Environment Variables
+## 2. Deploy ke Netlify & Isi Environment Variables
 
-1. Push repo ini ke GitHub, lalu hubungkan ke **Netlify** (*Add new site → Import from Git*).
-2. Karena proyek sudah memakai `@netlify/database` + migrasi di `netlify/database/migrations/20261208080000_init_worklog.sql`, Netlify Database akan otomatis mem-provision Postgres dan menjalankan migrasi saat deploy.
-   - *(Opsional jika ingin pakai Supabase / Neon Postgres: cukup set env var `DATABASE_URL`.)*
-3. Di **Netlify Dashboard → Project configuration → Environment variables**, tambahkan:
+1. Di **Netlify Dashboard → Project configuration → Environment variables**, tambahkan:
 
 | Key | Wajib? | Keterangan |
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | Wajib | Token dari `@BotFather` |
-| `TELEGRAM_WEBHOOK_SECRET` | Disarankan | String acak 24–32 karakter untuk keamanan webhook |
+| `TELEGRAM_WEBHOOK_SECRET` | Disarankan | String acak 24–32 karakter |
 | `GEMINI_API_KEY` | Disarankan | API Key gratis dari [Google AI Studio](https://aistudio.google.com/) |
-| `GEMINI_MODEL` | Opsional | Default `gemini-3.5-flash-lite` |
-| `GOOGLE_CLIENT_ID` | Wajib (sync Google) | OAuth Client ID dari langkah 1 |
-| `GOOGLE_CLIENT_SECRET` | Wajib (sync Google) | OAuth Client Secret dari langkah 1 |
-| `GOOGLE_SPREADSHEET_ID` | Wajib (sync Google) | ID Google Spreadsheet |
-| `GOOGLE_DRIVE_FOLDER_ID` | Opsional | ID Folder Drive root (jika kosong, otomatis membuat folder `Laporan_Kerja`) |
+| `GOOGLE_CLIENT_ID` | Wajib | OAuth Client ID dari langkah 1 |
+| `GOOGLE_CLIENT_SECRET` | Wajib | OAuth Client Secret dari langkah 1 |
+| `GOOGLE_SPREADSHEET_ID` | Wajib | ID Google Spreadsheet dari langkah 1 |
+| `GOOGLE_REFRESH_TOKEN` | Wajib (diisi di langkah 3) | Didapat otomatis dari tombol di Dashboard |
+| `GOOGLE_DRIVE_FOLDER_ID` | Opsional | ID Folder Drive root (kosong = auto-buat `Laporan_Kerja`) |
 | `DASHBOARD_PASSWORD` | Disarankan | Password login Web Dashboard |
-| `SESSION_SECRET` | Disarankan | String acak 32 karakter untuk tanda tangan cookie login |
-| `TIMEZONE` | Opsional | Default `Asia/Jakarta` |
+| `SESSION_SECRET` | Disarankan | String acak 32 karakter |
 
-4. Trigger **Redeploy** setelah mengisi Environment Variables.
+2. Deploy site di Netlify (build otomatis sukses di Netlify Free plan!).
 
 ---
 
-## 3. Aktivasi 1-Klik di Web Dashboard
+## 3. Hubungkan Google & Aktifkan Webhook 24/7
 
-1. Buka `https://<domain-netlify-anda>.netlify.app` → login dengan `DASHBOARD_PASSWORD`.
-2. Buka tab **Bot, AI & Cloud**:
-   - Klik **Hubungkan Google Drive & Sheets** → login akun Gmail Anda → izinkan akses. Refresh Token otomatis tersimpan.
-   - Klik **Test Koneksi** untuk memastikan header tab `Laporan Harian` & `Daftar Tugas` otomatis terbuat.
-   - Klik **Aktifkan Webhook 24/7** untuk mendaftarkan URL webhook Telegram secara otomatis.
-   - Coba ketik kalimat bebas di **Uji Deteksi Pesan Bot** atau langsung chat ke Bot Telegram Anda!
+1. Buka URL Netlify Anda → login dengan `DASHBOARD_PASSWORD` → buka tab **Bot, AI & Cloud**.
+2. Klik **Hubungkan Google Drive & Sheets** → login Gmail & izinkan akses.
+3. Halaman sukses akan menampilkan **`GOOGLE_REFRESH_TOKEN`** → klik **Salin Refresh Token**, lalu tempel ke Environment Variables Netlify dengan key `GOOGLE_REFRESH_TOKEN` → **Trigger Redeploy**.
+4. Kembali ke tab **Bot, AI & Cloud**:
+   - Klik **Test Koneksi** → sistem otomatis membuat 5 tab di Google Sheets (`Laporan Harian`, `Daftar Tugas`, `Bukti Dukung`, `Pegawai`, `Pengaturan`).
+   - Klik **Aktifkan Webhook 24/7** → bot Telegram langsung online 24/7!

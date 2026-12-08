@@ -7,6 +7,7 @@ import {
   isRequestAuthenticated,
   makeClearCookieHeader,
   makeSessionCookieHeader,
+  parseCookie,
   verifyPassword,
 } from "../../src/lib/auth.js";
 import { classifyMessage } from "../../src/lib/classifier.js";
@@ -114,29 +115,43 @@ export default async (req: Request, _context: Context) => {
       const code = url.searchParams.get("code");
       const error = url.searchParams.get("error");
       const state = url.searchParams.get("state") || "";
-      const savedState = await getSetting("google_oauth_state", "");
+      const savedState = parseCookie(req, "google_oauth_state") || "";
 
       if (error) {
         return new Response(
-          `<html><body style="font-family:sans-serif;padding:32px"><h2>Otorisasi Google Dibatalkan</h2><p>${error}</p><a href="/">Kembali ke Dashboard</a></body></html>`,
+          `<html><body style="font-family:sans-serif;padding:32px;max-width:640px;margin:auto"><h2>Otorisasi Google Dibatalkan</h2><p>${error}</p><a href="/">Kembali ke Dashboard</a></body></html>`,
           { status: 400, headers: { "content-type": "text/html; charset=utf-8" } }
         );
       }
       if (!code || (savedState && state !== savedState)) {
         return new Response(
-          `<html><body style="font-family:sans-serif;padding:32px"><h2>OAuth State Tidak Valid</h2><p>Silakan ulangi dari Dashboard.</p><a href="/">Kembali ke Dashboard</a></body></html>`,
+          `<html><body style="font-family:sans-serif;padding:32px;max-width:640px;margin:auto"><h2>OAuth State Tidak Valid</h2><p>Silakan ulangi dari Dashboard.</p><a href="/">Kembali ke Dashboard</a></body></html>`,
           { status: 400, headers: { "content-type": "text/html; charset=utf-8" } }
         );
       }
 
       const redirectUri = `${getOrigin(req)}/api/google/oauth-callback`;
-      await exchangeCodeForTokens(code, redirectUri);
-      await setSetting("google_oauth_state", "");
-      await ensureSheetsInitialized().catch(() => {});
+      const tokens = await exchangeCodeForTokens(code, redirectUri);
+      const refreshToken = tokens.refresh_token || "";
 
-      return new Response(null, {
-        status: 302,
-        headers: { location: "/?tab=settings&google_connected=1" },
+      const html = `<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Google OAuth2 Berhasil</title>
+<style>body{font-family:system-ui,sans-serif;background:#f8fafc;color:#0f172a;padding:32px 16px}.card{max-width:640px;margin:auto;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;box-shadow:0 4px 12px rgba(0,0,0,.05)}code{display:block;background:#0f172a;color:#38bdf8;padding:12px;border-radius:10px;word-break:break-all;font-size:13px;margin:12px 0}button,a.btn{display:inline-block;background:#2563eb;color:#fff;border:none;padding:10px 16px;border-radius:8px;font-weight:600;text-decoration:none;cursor:pointer;font-size:13px;margin-right:8px}</style>
+</head><body><div class="card">
+<h2>✅ Otorisasi Google Berhasil!</h2>
+<p>Salin <b>Refresh Token</b> di bawah ini lalu simpan ke <b>Netlify Dashboard → Environment Variables</b> dengan nama key <code>GOOGLE_REFRESH_TOKEN</code>, kemudian lakukan <b>Redeploy</b>:</p>
+<code id="rt">${refreshToken || "(Google tidak mengirim refresh_token baru — hapus akses app di myaccount.google.com/permissions lalu ulangi)"}</code>
+<button onclick="navigator.clipboard.writeText(document.getElementById('rt').textContent);this.textContent='Tersalin!'">Salin Refresh Token</button>
+<a class="btn" style="background:#0f172a" href="/?tab=settings">Kembali ke Dashboard</a>
+</div></body></html>`;
+
+      return new Response(html, {
+        status: 200,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "set-cookie": "google_oauth_state=; Path=/; HttpOnly; Max-Age=0",
+        },
       });
     }
 
@@ -150,14 +165,31 @@ export default async (req: Request, _context: Context) => {
 
     if (path === "/api/stats" && method === "GET") {
       const todayStr = getTodayStr();
-      const [activeTasks, todayWorklogs, todayEvidences, botToken, googleReady] =
-        await Promise.all([
-          getTasks({ activeOnly: true }),
-          getWorklogsByDate(todayStr),
-          getEvidencesByDate(todayStr),
-          getBotToken(),
-          isGoogleConfigured(),
-        ]);
+      const googleReady = isGoogleConfigured();
+      const botToken = await getBotToken();
+
+      if (!googleReady) {
+        return json({
+          today_date: todayStr,
+          today_formatted: formatDateId(todayStr),
+          total_active_tasks: 0,
+          tasks_due_today: 0,
+          today_worklogs_count: 0,
+          today_in_progress_count: 0,
+          today_evidences_count: 0,
+          bot_configured: Boolean(botToken),
+          gemini_configured: Boolean(getEnv("GEMINI_API_KEY")),
+          google_configured: false,
+          auth_enabled: isAuthEnabled(),
+          dashboard_url: getDashboardUrl(),
+        });
+      }
+
+      const [activeTasks, todayWorklogs, todayEvidences] = await Promise.all([
+        getTasks({ activeOnly: true }),
+        getWorklogsByDate(todayStr),
+        getEvidencesByDate(todayStr),
+      ]);
 
       const dueToday = activeTasks.filter(
         (t) => t.deadline && t.deadline.startsWith(todayStr)
@@ -176,7 +208,7 @@ export default async (req: Request, _context: Context) => {
         today_evidences_count: todayEvidences.length,
         bot_configured: Boolean(botToken),
         gemini_configured: Boolean(getEnv("GEMINI_API_KEY")),
-        google_configured: googleReady,
+        google_configured: true,
         auth_enabled: isAuthEnabled(),
         dashboard_url: getDashboardUrl(),
       });
@@ -185,6 +217,7 @@ export default async (req: Request, _context: Context) => {
     // ----------------- Users -----------------
 
     if (path === "/api/users" && method === "GET") {
+      if (!isGoogleConfigured()) return json([]);
       return json(await getAllUsers());
     }
 
@@ -210,6 +243,7 @@ export default async (req: Request, _context: Context) => {
     // ----------------- Tasks -----------------
 
     if (path === "/api/tasks" && method === "GET") {
+      if (!isGoogleConfigured()) return json([]);
       const status = url.searchParams.get("status");
       const userName = url.searchParams.get("user_name");
       const activeOnly = status === "Active";
@@ -304,7 +338,9 @@ export default async (req: Request, _context: Context) => {
     if (path === "/api/worklogs" && method === "GET") {
       const targetDate = url.searchParams.get("date") || getTodayStr();
       const userName = url.searchParams.get("user_name");
-      const worklogs = await getWorklogsByDate(targetDate, { user_name: userName });
+      const worklogs = isGoogleConfigured()
+        ? await getWorklogsByDate(targetDate, { user_name: userName })
+        : [];
       return json({
         date: targetDate,
         date_formatted: formatDateId(targetDate),
@@ -476,7 +512,9 @@ export default async (req: Request, _context: Context) => {
         | "ringkas"
         | "tabel";
       const userName = url.searchParams.get("user_name");
-      const logs = await getWorklogsByDate(dateStr, { user_name: userName });
+      const logs = isGoogleConfigured()
+        ? await getWorklogsByDate(dateStr, { user_name: userName })
+        : [];
       const summary = generateDailyTextSummary(dateStr, logs, fmt, userName);
       return json({ date: dateStr, format: fmt, user_name: userName, summary });
     }
@@ -611,10 +649,13 @@ export default async (req: Request, _context: Context) => {
 
     if (path === "/api/google/auth-url" && method === "GET") {
       const state = crypto.randomBytes(16).toString("hex");
-      await setSetting("google_oauth_state", state);
       const redirectUri = `${getOrigin(req)}/api/google/oauth-callback`;
       const authUrl = buildGoogleAuthUrl(redirectUri, state);
-      return json({ auth_url: authUrl, redirect_uri: redirectUri });
+      const isHttps = req.url.startsWith("https://");
+      const stateCookie = `google_oauth_state=${state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600${isHttps ? "; Secure" : ""}`;
+      return json({ auth_url: authUrl, redirect_uri: redirectUri }, 200, {
+        "set-cookie": stateCookie,
+      });
     }
 
     if (path === "/api/google/test" && method === "POST") {

@@ -1,6 +1,4 @@
 import { getEnv } from "./env.js";
-import { getSetting, setSetting, type TaskRow, type WorklogRow } from "./db.js";
-import { formatDeadlineId } from "./time.js";
 
 const GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/drive.file",
@@ -8,7 +6,74 @@ const GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/spreadsheets",
 ].join(" ");
 
-interface GoogleConfig {
+export const SHEETS = {
+  WORKLOGS: "Laporan Harian",
+  TASKS: "Daftar Tugas",
+  EVIDENCES: "Bukti Dukung",
+  USERS: "Pegawai",
+  SETTINGS: "Pengaturan",
+} as const;
+
+export const SHEET_HEADERS: Record<string, string[]> = {
+  [SHEETS.WORKLOGS]: [
+    "ID",
+    "Tanggal",
+    "Nama Pegawai",
+    "Mulai",
+    "Selesai",
+    "Uraian Kegiatan",
+    "Output / Hasil",
+    "Pemberi Tugas",
+    "Status",
+    "Kendala",
+    "Link Bukti Drive",
+    "Telegram ID",
+    "Task ID",
+    "Created At",
+  ],
+  [SHEETS.TASKS]: [
+    "ID",
+    "Nama Pegawai",
+    "Judul Tugas",
+    "Deskripsi",
+    "Pemberi Tugas",
+    "Diterima",
+    "Deadline",
+    "Prioritas",
+    "Status",
+    "Telegram ID",
+    "Completed At",
+    "Reminded 2H",
+    "Created At",
+  ],
+  [SHEETS.EVIDENCES]: [
+    "ID",
+    "Worklog ID",
+    "Tanggal",
+    "Nama Pegawai",
+    "Nama File",
+    "Nama Asli",
+    "Tipe",
+    "Ukuran",
+    "Caption",
+    "Drive File ID",
+    "Link Drive",
+    "Telegram ID",
+    "Created At",
+  ],
+  [SHEETS.USERS]: [
+    "ID",
+    "Telegram ID",
+    "Nama Lengkap",
+    "Username",
+    "Folder Drive",
+    "Role",
+    "Created At",
+  ],
+  [SHEETS.SETTINGS]: ["Key", "Value"],
+};
+
+export interface GoogleConfig {
   clientId: string;
   clientSecret: string;
   refreshToken: string;
@@ -17,26 +82,24 @@ interface GoogleConfig {
 }
 
 let cachedAccessToken: { token: string; expiresAt: number } | null = null;
+let cachedSheetIds: Map<string, number> | null = null;
+let initPromise: Promise<void> | null = null;
 
-export async function getGoogleConfig(): Promise<GoogleConfig> {
-  const [dbRefresh, dbSheet, dbFolder] = await Promise.all([
-    getSetting("google_refresh_token", ""),
-    getSetting("google_spreadsheet_id", ""),
-    getSetting("google_drive_folder_id", ""),
-  ]);
-
+export function getGoogleConfig(): GoogleConfig {
   return {
     clientId: getEnv("GOOGLE_CLIENT_ID"),
     clientSecret: getEnv("GOOGLE_CLIENT_SECRET"),
-    refreshToken: dbRefresh || getEnv("GOOGLE_REFRESH_TOKEN"),
-    spreadsheetId: dbSheet || getEnv("GOOGLE_SPREADSHEET_ID"),
-    driveFolderId: dbFolder || getEnv("GOOGLE_DRIVE_FOLDER_ID"),
+    refreshToken: getEnv("GOOGLE_REFRESH_TOKEN"),
+    spreadsheetId: getEnv("GOOGLE_SPREADSHEET_ID"),
+    driveFolderId: getEnv("GOOGLE_DRIVE_FOLDER_ID"),
   };
 }
 
-export async function isGoogleConfigured(): Promise<boolean> {
-  const cfg = await getGoogleConfig();
-  return Boolean(cfg.clientId && cfg.clientSecret && cfg.refreshToken);
+export function isGoogleConfigured(): boolean {
+  const cfg = getGoogleConfig();
+  return Boolean(
+    cfg.clientId && cfg.clientSecret && cfg.refreshToken && cfg.spreadsheetId
+  );
 }
 
 export function buildGoogleAuthUrl(redirectUri: string, state: string): string {
@@ -89,9 +152,6 @@ export async function exchangeCodeForTokens(
     throw new Error(data.error_description || data.error || `OAuth error ${res.status}`);
   }
 
-  if (data.refresh_token) {
-    await setSetting("google_refresh_token", data.refresh_token);
-  }
   cachedAccessToken = {
     token: data.access_token,
     expiresAt: Date.now() + ((data.expires_in || 3600) - 60) * 1000,
@@ -104,10 +164,12 @@ export async function exchangeCodeForTokens(
   };
 }
 
-async function getAccessToken(): Promise<string | null> {
-  const cfg = await getGoogleConfig();
+export async function getAccessToken(): Promise<string> {
+  const cfg = getGoogleConfig();
   if (!cfg.clientId || !cfg.clientSecret || !cfg.refreshToken) {
-    return null;
+    throw new Error(
+      "Google OAuth2 belum lengkap. Pastikan GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, dan GOOGLE_REFRESH_TOKEN sudah diisi di Environment Variables Netlify."
+    );
   }
   if (cachedAccessToken && Date.now() < cachedAccessToken.expiresAt) {
     return cachedAccessToken.token;
@@ -126,8 +188,7 @@ async function getAccessToken(): Promise<string | null> {
 
   if (!res.ok) {
     const errText = await res.text();
-    console.error("Failed to refresh Google OAuth2 access token:", errText);
-    return null;
+    throw new Error(`Gagal memperbarui Google Access Token (${res.status}): ${errText}`);
   }
 
   const data = (await res.json()) as { access_token: string; expires_in?: number };
@@ -136,6 +197,253 @@ async function getAccessToken(): Promise<string | null> {
     expiresAt: Date.now() + ((data.expires_in || 3600) - 60) * 1000,
   };
   return data.access_token;
+}
+
+// ----------------- Google Sheets Core Engine -----------------
+
+function getSpreadsheetIdOrThrow(): string {
+  const id = getGoogleConfig().spreadsheetId;
+  if (!id) {
+    throw new Error("GOOGLE_SPREADSHEET_ID belum diatur di Environment Variables Netlify.");
+  }
+  return id;
+}
+
+export async function ensureSheetsInitialized(): Promise<void> {
+  if (initPromise) return initPromise;
+
+  initPromise = (async () => {
+    const token = await getAccessToken();
+    const spreadsheetId = getSpreadsheetIdOrThrow();
+
+    const metaRes = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties(sheetId,title)`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    if (!metaRes.ok) {
+      throw new Error(`Gagal membaca Spreadsheet (${metaRes.status}): ${await metaRes.text()}`);
+    }
+
+    const meta = (await metaRes.json()) as {
+      sheets?: Array<{ properties?: { sheetId?: number; title?: string } }>;
+    };
+
+    const sheetIdMap = new Map<string, number>();
+    for (const s of meta.sheets || []) {
+      if (s.properties?.title && typeof s.properties.sheetId === "number") {
+        sheetIdMap.set(s.properties.title, s.properties.sheetId);
+      }
+    }
+
+    const missingTitles = Object.keys(SHEET_HEADERS).filter((t) => !sheetIdMap.has(t));
+    if (missingTitles.length > 0) {
+      const addRes = await fetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            requests: missingTitles.map((title) => ({
+              addSheet: { properties: { title } },
+            })),
+          }),
+        }
+      );
+      if (addRes.ok) {
+        const addData = (await addRes.json()) as {
+          replies?: Array<{ addSheet?: { properties?: { sheetId?: number; title?: string } } }>;
+        };
+        for (const r of addData.replies || []) {
+          const props = r.addSheet?.properties;
+          if (props?.title && typeof props.sheetId === "number") {
+            sheetIdMap.set(props.title, props.sheetId);
+          }
+        }
+      }
+    }
+    cachedSheetIds = sheetIdMap;
+
+    // Batch-check headers in 1 request
+    const headerRanges = Object.keys(SHEET_HEADERS).map((t) => `'${t}'!A1:N1`);
+    const q = headerRanges.map((r) => `ranges=${encodeURIComponent(r)}`).join("&");
+    const checkRes = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${q}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+
+    const updates: Array<{ range: string; values: string[][] }> = [];
+    if (checkRes.ok) {
+      const checkData = (await checkRes.json()) as {
+        valueRanges?: Array<{ values?: string[][] }>;
+      };
+      const titles = Object.keys(SHEET_HEADERS);
+      titles.forEach((title, idx) => {
+        const existing = checkData.valueRanges?.[idx]?.values;
+        if (!existing || existing.length === 0 || !existing[0]?.length) {
+          updates.push({
+            range: `'${title}'!A1`,
+            values: [SHEET_HEADERS[title]],
+          });
+        }
+      });
+    }
+
+    if (updates.length > 0) {
+      await fetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            valueInputOption: "RAW",
+            data: updates,
+          }),
+        }
+      );
+    }
+  })().catch((err) => {
+    initPromise = null;
+    throw err;
+  });
+
+  return initPromise;
+}
+
+export async function readSheetRows(sheetName: string): Promise<string[][]> {
+  await ensureSheetsInitialized();
+  const token = await getAccessToken();
+  const spreadsheetId = getSpreadsheetIdOrThrow();
+
+  const res = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(`'${sheetName}'!A:N`)}`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  if (!res.ok) {
+    throw new Error(`Sheets read error (${res.status}): ${await res.text()}`);
+  }
+  const data = (await res.json()) as { values?: string[][] };
+  return data.values || [];
+}
+
+export async function batchReadSheets(
+  sheetNames: string[]
+): Promise<Record<string, string[][]>> {
+  await ensureSheetsInitialized();
+  const token = await getAccessToken();
+  const spreadsheetId = getSpreadsheetIdOrThrow();
+
+  const q = sheetNames
+    .map((s) => `ranges=${encodeURIComponent(`'${s}'!A:N`)}`)
+    .join("&");
+  const res = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${q}`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  if (!res.ok) {
+    throw new Error(`Sheets batchGet error (${res.status}): ${await res.text()}`);
+  }
+  const data = (await res.json()) as {
+    valueRanges?: Array<{ values?: string[][] }>;
+  };
+  const out: Record<string, string[][]> = {};
+  sheetNames.forEach((name, idx) => {
+    out[name] = data.valueRanges?.[idx]?.values || [];
+  });
+  return out;
+}
+
+export async function appendSheetRow(
+  sheetName: string,
+  values: string[]
+): Promise<void> {
+  await ensureSheetsInitialized();
+  const token = await getAccessToken();
+  const spreadsheetId = getSpreadsheetIdOrThrow();
+
+  const res = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(`'${sheetName}'!A:N`)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ values: [values] }),
+    }
+  );
+  if (!res.ok) {
+    throw new Error(`Sheets append error (${res.status}): ${await res.text()}`);
+  }
+}
+
+export async function updateSheetRow(
+  sheetName: string,
+  rowNumber: number,
+  values: string[]
+): Promise<void> {
+  await ensureSheetsInitialized();
+  const token = await getAccessToken();
+  const spreadsheetId = getSpreadsheetIdOrThrow();
+
+  const res = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(`'${sheetName}'!A${rowNumber}:N${rowNumber}`)}?valueInputOption=RAW`,
+    {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ values: [values] }),
+    }
+  );
+  if (!res.ok) {
+    throw new Error(`Sheets update error (${res.status}): ${await res.text()}`);
+  }
+}
+
+export async function deleteSheetRow(
+  sheetName: string,
+  rowNumber: number
+): Promise<void> {
+  await ensureSheetsInitialized();
+  const token = await getAccessToken();
+  const spreadsheetId = getSpreadsheetIdOrThrow();
+  const sheetId = cachedSheetIds?.get(sheetName);
+  if (sheetId === undefined) return;
+
+  const res = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        requests: [
+          {
+            deleteDimension: {
+              range: {
+                sheetId,
+                dimension: "ROWS",
+                startIndex: rowNumber - 1,
+                endIndex: rowNumber,
+              },
+            },
+          },
+        ],
+      }),
+    }
+  );
+  if (!res.ok) {
+    throw new Error(`Sheets delete row error (${res.status}): ${await res.text()}`);
+  }
 }
 
 // ----------------- Google Drive API v3 -----------------
@@ -189,9 +497,8 @@ export async function uploadFileToGoogleDrive(params: {
   userName: string;
 }): Promise<{ fileId: string; webViewLink: string } | null> {
   const token = await getAccessToken();
-  if (!token) return null;
+  const cfg = getGoogleConfig();
 
-  const cfg = await getGoogleConfig();
   const rootId = cfg.driveFolderId
     ? cfg.driveFolderId
     : await findOrCreateDriveFolder(token, "Laporan_Kerja");
@@ -241,220 +548,9 @@ export async function uploadFileToGoogleDrive(params: {
   };
 }
 
-// ----------------- Google Sheets API v4 -----------------
-
-const WORKLOG_SHEET = "Laporan Harian";
-const TASK_SHEET = "Daftar Tugas";
-
-const WORKLOG_HEADERS = [
-  "ID",
-  "Tanggal",
-  "Nama Pegawai",
-  "Mulai",
-  "Selesai",
-  "Uraian Kegiatan",
-  "Output / Hasil",
-  "Pemberi Tugas",
-  "Status",
-  "Kendala",
-  "Link Bukti Drive",
-];
-
-const TASK_HEADERS = [
-  "ID",
-  "Nama Pegawai",
-  "Judul Tugas",
-  "Deskripsi",
-  "Pemberi Tugas",
-  "Diterima",
-  "Deadline",
-  "Prioritas",
-  "Status",
-];
-
-export async function ensureSheetsInitialized(): Promise<boolean> {
-  const token = await getAccessToken();
-  const cfg = await getGoogleConfig();
-  if (!token || !cfg.spreadsheetId) return false;
-
-  const metaRes = await fetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${cfg.spreadsheetId}?fields=sheets.properties.title`,
-    { headers: { Authorization: `Bearer ${token}` } }
-  );
-  if (!metaRes.ok) return false;
-
-  const meta = (await metaRes.json()) as {
-    sheets?: Array<{ properties?: { title?: string } }>;
-  };
-  const existingTitles = new Set(
-    (meta.sheets || []).map((s) => s.properties?.title || "")
-  );
-
-  const requests: unknown[] = [];
-  if (!existingTitles.has(WORKLOG_SHEET)) {
-    requests.push({ addSheet: { properties: { title: WORKLOG_SHEET } } });
-  }
-  if (!existingTitles.has(TASK_SHEET)) {
-    requests.push({ addSheet: { properties: { title: TASK_SHEET } } });
-  }
-
-  if (requests.length > 0) {
-    await fetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${cfg.spreadsheetId}:batchUpdate`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ requests }),
-      }
-    );
-  }
-
-  // Ensure headers on row 1 if empty
-  for (const [sheetName, headers] of [
-    [WORKLOG_SHEET, WORKLOG_HEADERS],
-    [TASK_SHEET, TASK_HEADERS],
-  ] as const) {
-    const checkRes = await fetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${cfg.spreadsheetId}/values/${encodeURIComponent(`'${sheetName}'!A1:K1`)}`,
-      { headers: { Authorization: `Bearer ${token}` } }
-    );
-    const checkData = checkRes.ok
-      ? ((await checkRes.json()) as { values?: string[][] })
-      : {};
-    if (!checkData.values || checkData.values.length === 0) {
-      await fetch(
-        `https://sheets.googleapis.com/v4/spreadsheets/${cfg.spreadsheetId}/values/${encodeURIComponent(`'${sheetName}'!A1`)}?valueInputOption=USER_ENTERED`,
-        {
-          method: "PUT",
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ values: [headers] }),
-        }
-      );
-    }
-  }
-
-  return true;
-}
-
-async function findRowById(
-  token: string,
-  spreadsheetId: string,
-  sheetName: string,
-  id: number
-): Promise<number | null> {
-  const res = await fetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(`'${sheetName}'!A:A`)}`,
-    { headers: { Authorization: `Bearer ${token}` } }
-  );
-  if (!res.ok) return null;
-  const data = (await res.json()) as { values?: string[][] };
-  const rows = data.values || [];
-  const target = String(id);
-  for (let i = 1; i < rows.length; i++) {
-    if (rows[i]?.[0]?.trim() === target) {
-      return i + 1; // 1-based row number in Sheets
-    }
-  }
-  return null;
-}
-
-export async function syncWorklogToSheet(worklog: WorklogRow): Promise<void> {
-  const token = await getAccessToken();
-  const cfg = await getGoogleConfig();
-  if (!token || !cfg.spreadsheetId) return;
-
-  const rowValues = [
-    String(worklog.id),
-    worklog.date || "",
-    worklog.user_name || "Umum",
-    worklog.start_time || "",
-    worklog.end_time || "",
-    worklog.activity_name || "",
-    worklog.output || "",
-    worklog.assigned_by || "",
-    worklog.status || "Selesai",
-    worklog.obstacles || "",
-    worklog.drive_url || "",
-  ];
-
-  const existingRow = await findRowById(token, cfg.spreadsheetId, WORKLOG_SHEET, worklog.id);
-  if (existingRow) {
-    await fetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${cfg.spreadsheetId}/values/${encodeURIComponent(`'${WORKLOG_SHEET}'!A${existingRow}:K${existingRow}`)}?valueInputOption=USER_ENTERED`,
-      {
-        method: "PUT",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ values: [rowValues] }),
-      }
-    );
-  } else {
-    await fetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${cfg.spreadsheetId}/values/${encodeURIComponent(`'${WORKLOG_SHEET}'!A:K`)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ values: [rowValues] }),
-      }
-    );
-  }
-}
-
-export async function syncTaskToSheet(task: TaskRow): Promise<void> {
-  const token = await getAccessToken();
-  const cfg = await getGoogleConfig();
-  if (!token || !cfg.spreadsheetId) return;
-
-  const rowValues = [
-    String(task.id),
-    task.user_name || "Umum",
-    task.title || "",
-    task.description || "",
-    task.received_from || "",
-    formatDeadlineId(task.received_at),
-    formatDeadlineId(task.deadline),
-    task.priority || "Sedang",
-    task.status || "Pending",
-  ];
-
-  const existingRow = await findRowById(token, cfg.spreadsheetId, TASK_SHEET, task.id);
-  if (existingRow) {
-    await fetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${cfg.spreadsheetId}/values/${encodeURIComponent(`'${TASK_SHEET}'!A${existingRow}:I${existingRow}`)}?valueInputOption=USER_ENTERED`,
-      {
-        method: "PUT",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ values: [rowValues] }),
-      }
-    );
-  } else {
-    await fetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${cfg.spreadsheetId}/values/${encodeURIComponent(`'${TASK_SHEET}'!A:I`)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ values: [rowValues] }),
-      }
-    );
-  }
-}
+// No-ops kept for compatibility (db.ts now writes directly to Google Sheets)
+export async function syncWorklogToSheet(_worklog?: unknown): Promise<void> {}
+export async function syncTaskToSheet(_task?: unknown): Promise<void> {}
 
 export async function testGoogleConnection(): Promise<{
   ok: boolean;
@@ -462,7 +558,7 @@ export async function testGoogleConnection(): Promise<{
   spreadsheetTitle?: string;
   driveFolderName?: string;
 }> {
-  const cfg = await getGoogleConfig();
+  const cfg = getGoogleConfig();
   if (!cfg.clientId || !cfg.clientSecret) {
     return {
       ok: false,
@@ -472,20 +568,22 @@ export async function testGoogleConnection(): Promise<{
   if (!cfg.refreshToken) {
     return {
       ok: false,
-      message: "Akun Google belum dihubungkan. Klik tombol 'Hubungkan Google Drive & Sheets' terlebih dahulu.",
+      message:
+        "GOOGLE_REFRESH_TOKEN belum diisi. Klik 'Hubungkan Google Drive & Sheets', salin Refresh Token yang muncul, lalu masukkan ke Environment Variables Netlify.",
     };
   }
 
-  const token = await getAccessToken();
-  if (!token) {
-    return {
-      ok: false,
-      message: "Gagal memperbarui OAuth2 Access Token. Coba hubungkan ulang akun Google Anda.",
-    };
-  }
+  try {
+    const token = await getAccessToken();
 
-  let spreadsheetTitle = "(Belum diisi)";
-  if (cfg.spreadsheetId) {
+    let spreadsheetTitle = "(Belum diisi)";
+    if (!cfg.spreadsheetId) {
+      return {
+        ok: false,
+        message: "OAuth2 aktif, tetapi GOOGLE_SPREADSHEET_ID belum diatur di Environment Variables Netlify.",
+      };
+    }
+
     const sRes = await fetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${cfg.spreadsheetId}?fields=properties.title`,
       { headers: { Authorization: `Bearer ${token}` } }
@@ -498,29 +596,35 @@ export async function testGoogleConnection(): Promise<{
     }
     const sData = (await sRes.json()) as { properties?: { title?: string } };
     spreadsheetTitle = sData.properties?.title || cfg.spreadsheetId;
+    initPromise = null;
     await ensureSheetsInitialized();
-  }
 
-  let driveFolderName = "Laporan_Kerja (otomatis)";
-  if (cfg.driveFolderId) {
-    const dRes = await fetch(
-      `https://www.googleapis.com/drive/v3/files/${cfg.driveFolderId}?fields=name`,
-      { headers: { Authorization: `Bearer ${token}` } }
-    );
-    if (!dRes.ok) {
-      return {
-        ok: false,
-        message: `OAuth2 aktif, tetapi gagal membuka Folder Drive ID (${dRes.status}). Periksa GOOGLE_DRIVE_FOLDER_ID.`,
-      };
+    let driveFolderName = "Laporan_Kerja (otomatis)";
+    if (cfg.driveFolderId) {
+      const dRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${cfg.driveFolderId}?fields=name`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (!dRes.ok) {
+        return {
+          ok: false,
+          message: `OAuth2 aktif, tetapi gagal membuka Folder Drive ID (${dRes.status}). Periksa GOOGLE_DRIVE_FOLDER_ID.`,
+        };
+      }
+      const dData = (await dRes.json()) as { name?: string };
+      driveFolderName = dData.name || cfg.driveFolderId;
     }
-    const dData = (await dRes.json()) as { name?: string };
-    driveFolderName = dData.name || cfg.driveFolderId;
-  }
 
-  return {
-    ok: true,
-    message: `Terhubung ke Google Cloud! Spreadsheet: "${spreadsheetTitle}", Folder Drive: "${driveFolderName}".`,
-    spreadsheetTitle,
-    driveFolderName,
-  };
+    return {
+      ok: true,
+      message: `Terhubung ke Google Sheets & Drive! Spreadsheet: "${spreadsheetTitle}", Folder Drive: "${driveFolderName}".`,
+      spreadsheetTitle,
+      driveFolderName,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : "Gagal terhubung ke Google Cloud.",
+    };
+  }
 }
