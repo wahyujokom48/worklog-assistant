@@ -72,7 +72,8 @@ function json(data: unknown, status = 200, extraHeaders?: Record<string, string>
 
 function getOrigin(req: Request): string {
   const url = new URL(req.url);
-  return getEnv("DASHBOARD_URL") || getEnv("URL") || url.origin;
+  const raw = getEnv("DASHBOARD_URL") || url.origin || getEnv("URL");
+  return raw.replace(/\/+$/, "");
 }
 
 export default async (req: Request, _context: Context) => {

@@ -83,7 +83,10 @@ export interface GoogleConfig {
 
 let cachedAccessToken: { token: string; expiresAt: number } | null = null;
 let cachedSheetIds: Map<string, number> | null = null;
+let cachedAutoSpreadsheetId: string | null = null;
 let initPromise: Promise<void> | null = null;
+
+const DEFAULT_SPREADSHEET_NAME = "WorkLog_Assistant_Database";
 
 export function getGoogleConfig(): GoogleConfig {
   return {
@@ -97,9 +100,7 @@ export function getGoogleConfig(): GoogleConfig {
 
 export function isGoogleConfigured(): boolean {
   const cfg = getGoogleConfig();
-  return Boolean(
-    cfg.clientId && cfg.clientSecret && cfg.refreshToken && cfg.spreadsheetId
-  );
+  return Boolean(cfg.clientId && cfg.clientSecret && cfg.refreshToken);
 }
 
 export function buildGoogleAuthUrl(redirectUri: string, state: string): string {
@@ -201,12 +202,67 @@ export async function getAccessToken(): Promise<string> {
 
 // ----------------- Google Sheets Core Engine -----------------
 
-function getSpreadsheetIdOrThrow(): string {
-  const id = getGoogleConfig().spreadsheetId;
-  if (!id) {
-    throw new Error("GOOGLE_SPREADSHEET_ID belum diatur di Environment Variables Netlify.");
+async function resolveSpreadsheetId(): Promise<string> {
+  const configured = getGoogleConfig().spreadsheetId;
+  if (configured) return configured;
+  if (cachedAutoSpreadsheetId) return cachedAutoSpreadsheetId;
+
+  const token = await getAccessToken();
+
+  // 1. Search existing auto-created spreadsheet in Google Drive
+  const q = `mimeType='application/vnd.google-apps.spreadsheet' and name='${DEFAULT_SPREADSHEET_NAME}' and trashed=false`;
+  const searchRes = await fetch(
+    `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name)&orderBy=createdTime&pageSize=1`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  if (searchRes.ok) {
+    const searchData = (await searchRes.json()) as { files?: Array<{ id: string }> };
+    if (searchData.files && searchData.files[0]?.id) {
+      cachedAutoSpreadsheetId = searchData.files[0].id;
+      return cachedAutoSpreadsheetId;
+    }
   }
-  return id;
+
+  // 2. Auto-create a new Google Spreadsheet with all 5 tabs
+  const createRes = await fetch("https://sheets.googleapis.com/v4/spreadsheets", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      properties: { title: DEFAULT_SPREADSHEET_NAME },
+      sheets: Object.keys(SHEET_HEADERS).map((title) => ({
+        properties: { title },
+      })),
+    }),
+  });
+  if (!createRes.ok) {
+    throw new Error(
+      `Gagal membuat Google Spreadsheet otomatis (${createRes.status}): ${await createRes.text()}`
+    );
+  }
+  const created = (await createRes.json()) as { spreadsheetId: string };
+  cachedAutoSpreadsheetId = created.spreadsheetId;
+
+  // Move spreadsheet into root Laporan_Kerja folder so Drive stays organized
+  try {
+    const cfg = getGoogleConfig();
+    const rootId = cfg.driveFolderId
+      ? cfg.driveFolderId
+      : await findOrCreateDriveFolder(token, "Laporan_Kerja");
+    await fetch(
+      `https://www.googleapis.com/drive/v3/files/${cachedAutoSpreadsheetId}?addParents=${encodeURIComponent(rootId)}&fields=id`,
+      {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${token}` },
+      }
+    );
+  } catch {
+    // Non-fatal: spreadsheet still works in Drive root
+  }
+
+  return cachedAutoSpreadsheetId;
 }
 
 export async function ensureSheetsInitialized(): Promise<void> {
@@ -214,7 +270,7 @@ export async function ensureSheetsInitialized(): Promise<void> {
 
   initPromise = (async () => {
     const token = await getAccessToken();
-    const spreadsheetId = getSpreadsheetIdOrThrow();
+    const spreadsheetId = await resolveSpreadsheetId();
 
     const metaRes = await fetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties(sheetId,title)`,
@@ -318,7 +374,7 @@ export async function ensureSheetsInitialized(): Promise<void> {
 export async function readSheetRows(sheetName: string): Promise<string[][]> {
   await ensureSheetsInitialized();
   const token = await getAccessToken();
-  const spreadsheetId = getSpreadsheetIdOrThrow();
+  const spreadsheetId = await resolveSpreadsheetId();
 
   const res = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(`'${sheetName}'!A:N`)}`,
@@ -336,7 +392,7 @@ export async function batchReadSheets(
 ): Promise<Record<string, string[][]>> {
   await ensureSheetsInitialized();
   const token = await getAccessToken();
-  const spreadsheetId = getSpreadsheetIdOrThrow();
+  const spreadsheetId = await resolveSpreadsheetId();
 
   const q = sheetNames
     .map((s) => `ranges=${encodeURIComponent(`'${s}'!A:N`)}`)
@@ -364,7 +420,7 @@ export async function appendSheetRow(
 ): Promise<void> {
   await ensureSheetsInitialized();
   const token = await getAccessToken();
-  const spreadsheetId = getSpreadsheetIdOrThrow();
+  const spreadsheetId = await resolveSpreadsheetId();
 
   const res = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(`'${sheetName}'!A:N`)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
@@ -389,7 +445,7 @@ export async function updateSheetRow(
 ): Promise<void> {
   await ensureSheetsInitialized();
   const token = await getAccessToken();
-  const spreadsheetId = getSpreadsheetIdOrThrow();
+  const spreadsheetId = await resolveSpreadsheetId();
 
   const res = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(`'${sheetName}'!A${rowNumber}:N${rowNumber}`)}?valueInputOption=RAW`,
@@ -413,7 +469,7 @@ export async function deleteSheetRow(
 ): Promise<void> {
   await ensureSheetsInitialized();
   const token = await getAccessToken();
-  const spreadsheetId = getSpreadsheetIdOrThrow();
+  const spreadsheetId = await resolveSpreadsheetId();
   const sheetId = cachedSheetIds?.get(sheetName);
   if (sheetId === undefined) return;
 
@@ -575,17 +631,10 @@ export async function testGoogleConnection(): Promise<{
 
   try {
     const token = await getAccessToken();
-
-    let spreadsheetTitle = "(Belum diisi)";
-    if (!cfg.spreadsheetId) {
-      return {
-        ok: false,
-        message: "OAuth2 aktif, tetapi GOOGLE_SPREADSHEET_ID belum diatur di Environment Variables Netlify.",
-      };
-    }
+    const spreadsheetId = await resolveSpreadsheetId();
 
     const sRes = await fetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${cfg.spreadsheetId}?fields=properties.title`,
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=properties.title`,
       { headers: { Authorization: `Bearer ${token}` } }
     );
     if (!sRes.ok) {
@@ -595,7 +644,7 @@ export async function testGoogleConnection(): Promise<{
       };
     }
     const sData = (await sRes.json()) as { properties?: { title?: string } };
-    spreadsheetTitle = sData.properties?.title || cfg.spreadsheetId;
+    const spreadsheetTitle = sData.properties?.title || spreadsheetId;
     initPromise = null;
     await ensureSheetsInitialized();
 
