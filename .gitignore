@@ -29,3 +29,9 @@ Thumbs.db
 *.swo
 .vscode/
 .idea/
+
+# Node.js & Netlify
+node_modules/
+.netlify/
+dist/
+coverage/

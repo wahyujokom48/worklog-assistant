@@ -27,6 +27,132 @@ from app.export_service import generate_daily_text_summary, format_date_id
 
 logger = logging.getLogger(__name__)
 
+def _format_hhmm(hour_str: str, minute_str: Optional[str] = None, period: Optional[str] = None) -> str:
+    """Format jam & menit ke HH:MM dengan dukungan keterangan pagi/siang/sore/malam."""
+    h = int(hour_str)
+    m = int(minute_str) if minute_str else 0
+    p = (period or "").lower().strip()
+    if p == "siang" and 1 <= h <= 4:
+        h += 12
+    elif p in ("sore", "malam", "petang") and 1 <= h <= 11:
+        h += 12
+    if 0 <= h <= 23 and 0 <= m <= 59:
+        return f"{h:02d}:{m:02d}"
+    return ""
+
+def parse_natural_time_and_activity(text: str):
+    """
+    Mendeteksi & menerjemahkan jam dari kalimat bebas bahasa Indonesia.
+    Contoh:
+      - 'kerjaan A untuk jam 10 sampai jam 11' -> ('10:00', '11:00', 'kerjaan A')
+      - 'rapat tim jam 08.30 - 10.00' -> ('08:30', '10:00', 'rapat tim')
+      - 'dari pukul 1 siang s/d 3 sore verifikasi' -> ('13:00', '15:00', 'verifikasi')
+      - 'apel pagi jam 7.30' -> ('07:30', '', 'apel pagi')
+    Returns: (start_time, end_time, cleaned_activity)
+    """
+    if not text:
+        return "", "", ""
+
+    start_t, end_t = "", ""
+    cleaned = text.strip()
+
+    # Pattern 1: Rentang waktu (misal: "untuk jam 10 sampai jam 11", "dari 08.30 s/d 10.00", "10:00-11:30")
+    range_pattern = re.compile(
+        r"(?:\b(?:untuk|dari|mulai|pada|sekitar)\s+)?"
+        r"(?:\b(?:jam|pukul|pkl\.?)\s*)?"
+        r"(\d{1,2})(?:[:.](\d{2}))?\s*"
+        r"(pagi|siang|sore|malam|petang)?\s*"
+        r"(?:sampai(?:\s+dengan)?|hingga|s/d|sd\.?|s\.d\.?|-|–|—|ke)\s*"
+        r"(?:\b(?:jam|pukul|pkl\.?)\s*)?"
+        r"(\d{1,2})(?:[:.](\d{2}))?\s*"
+        r"(pagi|siang|sore|malam|petang)?\b",
+        re.IGNORECASE
+    )
+
+    m = range_pattern.search(cleaned)
+    if m:
+        h1, m1, p1, h2, m2, p2 = m.groups()
+        # Jika hanya periode akhir yg disebut (misal: "jam 2 sampai 4 sore"), terapkan juga ke jam awal jika masuk akal
+        if not p1 and p2:
+            p1 = p2
+        s = _format_hhmm(h1, m1, p1)
+        e = _format_hhmm(h2, m2, p2)
+        if s and e:
+            start_t, end_t = s, e
+            cleaned = (cleaned[:m.start()] + " " + cleaned[m.end():]).strip()
+    else:
+        # Pattern 2: Satu waktu saja (wajib diawali jam/pukul/pkl atau format HH:MM / HH.MM)
+        single_pattern = re.compile(
+            r"(?:\b(?:untuk|dari|mulai|pada|sekitar)\s+)?"
+            r"(?:\b(?:jam|pukul|pkl\.?)\s+(\d{1,2})(?:[:.](\d{2}))?|\b(\d{1,2})[:.](\d{2}))"
+            r"(?:\s*(pagi|siang|sore|malam|petang))?\b",
+            re.IGNORECASE
+        )
+        m2 = single_pattern.search(cleaned)
+        if m2:
+            h1 = m2.group(1) or m2.group(3)
+            min1 = m2.group(2) or m2.group(4)
+            p1 = m2.group(5)
+            s = _format_hhmm(h1, min1, p1)
+            if s:
+                start_t = s
+                cleaned = (cleaned[:m2.start()] + " " + cleaned[m2.end():]).strip()
+
+    # Rapikan sisa spasi dan tanda baca di tepi
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,;-:|")
+    if not cleaned:
+        cleaned = text.strip()
+
+    return start_t, end_t, cleaned
+
+def parse_natural_worklog(text: str) -> dict:
+    """
+    Parser pintar bahasa natural Indonesia untuk catatan kegiatan.
+    Otomatis mendeteksi:
+      - Waktu mulai & selesai (jam/pukul, pagi/siang/sore/malam)
+      - Pihak pemberi kerjaan (dari ..., oleh ..., arahan ..., instruksi ..., disposisi ..., permintaan ...)
+      - Output / hasil (output ..., hasil ..., menghasilkan ...)
+      - Uraian kegiatan yang bersih
+    """
+    start_t, end_t, remaining = parse_natural_time_and_activity(text)
+    assigned_by = ""
+    output = ""
+
+    # 1. Deteksi Output / Hasil jika disebutkan
+    out_pattern = re.compile(
+        r"(?:,|\s|^)\b(?:output|hasilnya|hasil|menghasilkan)\s*[:\-]?\s*([^,|;\n]+?)(?=\s+\b(?:dari|oleh|arahan|instruksi|disposisi|permintaan|perintah)\b|,|\||;|$)",
+        re.IGNORECASE
+    )
+    m_out = out_pattern.search(remaining)
+    if m_out:
+        output = m_out.group(1).strip(" ,;-:")
+        remaining = (remaining[:m_out.start()] + " " + remaining[m_out.end():]).strip()
+
+    # 2. Deteksi Pihak Pemberi Kerjaan (misal: "dari Bu Kabid", "arahan Pak Kepala", "diminta oleh Tim Neraca")
+    assign_pattern = re.compile(
+        r"(?:,|\s|^)\b(?:atas\s+arahan|arahan|instruksi|disposisi|perintah|permintaan|diminta\s+oleh|ditugaskan\s+oleh|tugas\s+dari|kerjaan\s+dari|dari|oleh)\s+(?:dari\s+)?([^,|;\n]+?)(?=\s+\b(?:untuk|pada|tentang|mengenai|terkait|output|hasil|menghasilkan)\b|,|\||;|$)",
+        re.IGNORECASE
+    )
+    m_ass = assign_pattern.search(remaining)
+    if m_ass:
+        candidate = m_ass.group(1).strip(" ,;-:")
+        # Hindari salah tangkap jika terlalu pendek atau hanya angka
+        if len(candidate) >= 2 and not candidate.isdigit():
+            assigned_by = candidate
+            remaining = (remaining[:m_ass.start()] + " " + remaining[m_ass.end():]).strip()
+
+    activity = re.sub(r"\s{2,}", " ", remaining).strip(" ,;-:|")
+    if not activity:
+        activity = text.strip()
+
+    return {
+        "start_time": start_t,
+        "end_time": end_t,
+        "activity": activity,
+        "assigned_by": assigned_by,
+        "output": output
+    }
+
 def parse_date_input(text: str) -> str:
     """Helper to parse Indonesian natural dates like 'kemarin', 'hari ini', or YYYY-MM-DD"""
     text = text.strip().lower()
@@ -461,20 +587,35 @@ async def log_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     parts = [p.strip() for p in args_text.split("|")]
-    time_str = parts[0]
-    activity = parts[1] if len(parts) > 1 else parts[0]
-    if len(parts) == 1:
-        time_str = ""
-    output = parts[2] if len(parts) > 2 else ""
-    assigned_by = parts[3] if len(parts) > 3 else ""
-
     start_t, end_t = "", ""
-    if "-" in time_str:
-        t_parts = time_str.split("-")
-        start_t = t_parts[0].strip()
-        end_t = t_parts[1].strip()
-    elif time_str:
-        start_t = time_str
+    output = ""
+    assigned_by = ""
+
+    if len(parts) == 1:
+        # Format bebas / natural language
+        parsed = parse_natural_worklog(parts[0])
+        start_t = parsed["start_time"]
+        end_t = parsed["end_time"]
+        activity = parsed["activity"]
+        assigned_by = parsed["assigned_by"]
+        output = parsed["output"]
+    else:
+        # Cek apakah bagian pertama adalah waktu (misal "08:30-10:00" atau "jam 10 sampai jam 11")
+        s_first, e_first, rem_first = parse_natural_time_and_activity(parts[0])
+        if s_first and (rem_first == parts[0] or len(rem_first) <= 2 or not rem_first):
+            # Bagian pertama murni waktu: Waktu | Aktivitas | Output | Pemberi Tugas
+            start_t, end_t = s_first, e_first
+            parsed_act = parse_natural_worklog(parts[1])
+            activity = parsed_act["activity"]
+            output = parts[2] if len(parts) > 2 else parsed_act["output"]
+            assigned_by = parts[3] if len(parts) > 3 else parsed_act["assigned_by"]
+        else:
+            # Bagian pertama berisi aktivitas (+ mungkin jam & pemberi tugas): Aktivitas | Output | Pemberi Tugas
+            parsed = parse_natural_worklog(parts[0])
+            start_t, end_t = parsed["start_time"], parsed["end_time"]
+            activity = parsed["activity"]
+            output = parts[1] if len(parts) > 1 else parsed["output"]
+            assigned_by = parts[2] if len(parts) > 2 else parsed["assigned_by"]
 
     today_str = datetime.now().strftime("%Y-%m-%d")
     log_id = create_worklog(
@@ -491,6 +632,7 @@ async def log_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # Sync to Google Sheets
     try:
         await sync_worklog_to_google({
+            "id": log_id,
             "user_name": user["full_name"],
             "date": today_str,
             "activity_name": activity,
@@ -657,20 +799,30 @@ async def file_evidence_handler(update: Update, context: ContextTypes.DEFAULT_TY
     activity_name = caption
     output_val = ""
     assigned_val = ""
+    start_t_ev, end_t_ev = "", ""
     if caption and "|" in caption:
         parts = [p.strip() for p in caption.split("|")]
-        activity_name = parts[0]
-        output_val = parts[1] if len(parts) > 1 else ""
-        assigned_val = parts[2] if len(parts) > 2 else ""
-    elif not caption:
+        parsed = parse_natural_worklog(parts[0])
+        start_t_ev, end_t_ev = parsed["start_time"], parsed["end_time"]
+        activity_name = parsed["activity"]
+        output_val = parts[1] if len(parts) > 1 else parsed["output"]
+        assigned_val = parts[2] if len(parts) > 2 else parsed["assigned_by"]
+    elif caption:
+        parsed = parse_natural_worklog(caption)
+        start_t_ev, end_t_ev = parsed["start_time"], parsed["end_time"]
+        activity_name = parsed["activity"]
+        output_val = parsed["output"]
+        assigned_val = parsed["assigned_by"]
+    else:
         activity_name = f"Bukti dukung kegiatan: {original_name}"
 
-    current_time_str = datetime.now().strftime("%H:%M")
+    current_time_str = start_t_ev or datetime.now().strftime("%H:%M")
     worklog_id = create_worklog(
         date=today_str,
         activity_name=activity_name,
         output=output_val or "Terdokumentasi dalam berkas bukti",
         start_time=current_time_str,
+        end_time=end_t_ev,
         assigned_by=assigned_val,
         telegram_id=chat_id,
         user_name=user_name
@@ -812,6 +964,75 @@ async def rekap_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     await send_rekap_message(update, context, chat_id, user, date_input, format_type)
 
+async def free_text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Menangani pesan teks bebas (tanpa /lapor), otomatis membaca jam & mencatat kegiatan."""
+    text = (update.message.text or "").strip()
+    if not text:
+        return
+
+    # Abaikan sapaan singkat agar tidak dianggap laporan
+    greetings = {"halo", "hai", "hi", "hello", "p", "tes", "test", "ok", "oke", "siap", "makasih", "terima kasih", "thanks"}
+    if text.lower() in greetings or len(text) < 4:
+        await update.message.reply_text(
+            "👋 Halo! Anda bisa langsung menulis kegiatan Anda di sini.\n"
+            "Contoh: `Rapat koordinasi jam 10 sampai jam 11`\n"
+            "Atau ketik `/help` untuk panduan lengkap.",
+            parse_mode="Markdown"
+        )
+        return
+
+    chat_id = str(update.effective_chat.id)
+    full_name = update.effective_user.full_name or update.effective_user.first_name or f"User_{chat_id}"
+    user = get_or_create_user(chat_id, full_name, update.effective_user.username or "")
+
+    parts = [p.strip() for p in text.split("|")]
+    parsed = parse_natural_worklog(parts[0])
+    start_t = parsed["start_time"]
+    end_t = parsed["end_time"]
+    activity = parsed["activity"]
+    output = parts[1] if len(parts) > 1 else parsed["output"]
+    assigned_by = parts[2] if len(parts) > 2 else parsed["assigned_by"]
+
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    log_id = create_worklog(
+        date=today_str,
+        activity_name=activity,
+        output=output,
+        start_time=start_t,
+        end_time=end_t,
+        assigned_by=assigned_by,
+        telegram_id=chat_id,
+        user_name=user["full_name"]
+    )
+
+    try:
+        await sync_worklog_to_google({
+            "id": log_id,
+            "user_name": user["full_name"],
+            "date": today_str,
+            "activity_name": activity,
+            "output": output,
+            "start_time": start_t,
+            "end_time": end_t,
+            "assigned_by": assigned_by,
+            "status": "Selesai"
+        })
+    except Exception as e:
+        logger.debug(f"Google sync free text worklog error: {e}")
+
+    time_display = f"{start_t} - {end_t}" if (start_t and end_t) else (start_t or "Tidak disebutkan")
+    reply = (
+        f"✅ *Catatan Pekerjaan Disimpan Otomatis! (ID: #{log_id})*\n\n"
+        f"👤 *Pegawai:* {user['full_name']}\n"
+        f"📅 *Tanggal:* {today_str}\n"
+        f"⏰ *Waktu:* {time_display}\n"
+        f"📋 *Uraian:* {activity}\n"
+        + (f"🏛️ *Pemberi Tugas:* {assigned_by}\n" if assigned_by else "")
+        + (f"📦 *Output:* {output}\n" if output else "")
+        + f"\n📸 _Kirim foto bukti dengan caption `#{log_id}` atau reply pesan ini jika ada bukti menyusul._"
+    )
+    await update.message.reply_text(reply, parse_mode="Markdown")
+
 def build_telegram_app(token: Optional[str] = None) -> Optional[Application]:
     active_token = token or get_setting("telegram_bot_token", TELEGRAM_BOT_TOKEN)
     if not active_token:
@@ -837,5 +1058,8 @@ def build_telegram_app(token: Optional[str] = None) -> Optional[Application]:
 
     # Media messages
     app.add_handler(MessageHandler(filters.PHOTO | filters.Document.ALL, file_evidence_handler))
+
+    # Free text messages (Natural language worklog)
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, free_text_handler))
 
     return app

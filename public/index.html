@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WorkLog Assistant — Cloud Multi-User Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #f1f5f9; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans min-h-screen flex flex-col">
+
+  <!-- Login Overlay -->
+  <div id="login-screen" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-sm w-full p-6 border border-slate-200">
+      <div class="flex items-center space-x-3 mb-4">
+        <div class="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center">
+          <i data-lucide="lock" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <h2 class="text-lg font-bold text-slate-900">Masuk Dashboard</h2>
+          <p class="text-xs text-slate-500">WorkLog Assistant Cloud</p>
+        </div>
+      </div>
+      <form id="login-form" class="space-y-4">
+        <div>
+          <label for="login-password" class="block text-xs font-semibold text-slate-700 mb-1">Password Dashboard</label>
+          <input id="login-password" type="password" required autocomplete="current-password"
+            class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
+            placeholder="Masukkan password...">
+        </div>
+        <p id="login-error" class="hidden text-xs text-red-600 font-medium"></p>
+        <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 rounded-xl text-sm transition">
+          Masuk
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Header -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center space-x-3">
+        <div class="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white shadow-sm">
+          <i data-lucide="clipboard-check" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-tight">WorkLog Assistant</h1>
+          <p class="text-xs text-slate-500">Cloud 24/7 • Hybrid AI • Google Drive &amp; Sheets</p>
+        </div>
+      </div>
+
+      <nav class="flex items-center flex-wrap gap-1.5">
+        <button data-tab="daily" class="tab-btn px-3 py-2 rounded-lg text-sm font-medium bg-blue-50 text-blue-700 flex items-center gap-1.5">
+          <i data-lucide="clipboard-list" class="w-4 h-4"></i>
+          <span>Laporan Harian</span>
+        </button>
+        <button data-tab="tasks" class="tab-btn px-3 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 flex items-center gap-1.5">
+          <i data-lucide="check-square" class="w-4 h-4"></i>
+          <span>Tugas &amp; Deadline</span>
+          <span id="badge-active-tasks" class="hidden px-1.5 py-0.5 text-xs bg-amber-100 text-amber-800 font-semibold rounded-full">0</span>
+        </button>
+        <button data-tab="settings" class="tab-btn px-3 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 flex items-center gap-1.5">
+          <i data-lucide="settings" class="w-4 h-4"></i>
+          <span>Bot, AI &amp; Cloud</span>
+        </button>
+        <button id="btn-logout" class="hidden px-2.5 py-2 rounded-lg text-xs font-medium text-slate-500 hover:bg-red-50 hover:text-red-600 flex items-center gap-1" title="Keluar">
+          <i data-lucide="log-out" class="w-4 h-4"></i>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full space-y-6">
+
+    <!-- Toast -->
+    <div id="toast" class="hidden fixed bottom-5 right-5 z-50 max-w-md px-4 py-3 rounded-xl shadow-lg border text-sm font-medium flex items-center gap-2.5"></div>
+
+    <!-- ==================== TAB 1: LAPORAN HARIAN ==================== -->
+    <section id="tab-daily" class="tab-panel space-y-6">
+      <!-- Filter & Actions Bar -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div class="flex flex-wrap items-center gap-3">
+          <div class="flex items-center gap-1.5">
+            <button id="btn-prev-date" class="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600" aria-label="Hari sebelumnya">
+              <i data-lucide="chevron-left" class="w-4 h-4"></i>
+            </button>
+            <input type="date" id="selected-date" class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm font-medium text-slate-800">
+            <button id="btn-today" class="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-2.5 py-2 rounded-lg">Hari Ini</button>
+            <button id="btn-next-date" class="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600" aria-label="Hari berikutnya">
+              <i data-lucide="chevron-right" class="w-4 h-4"></i>
+            </button>
+          </div>
+          <select id="user-filter" class="border border-slate-200 bg-slate-50 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700">
+            <option value="">Semua Pegawai</option>
+          </select>
+          <input id="worklog-search" type="search" placeholder="Cari kegiatan..." class="border border-slate-200 rounded-lg px-3 py-1.5 text-sm w-44 focus:ring-2 focus:ring-blue-500 focus:outline-none">
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btn-open-worklog-modal" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-3.5 py-2 rounded-lg flex items-center gap-1.5">
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            <span>Catat Kegiatan</span>
+          </button>
+          <button id="btn-export-excel" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3 py-2 rounded-lg flex items-center gap-1.5">
+            <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+            <span>Excel</span>
+          </button>
+          <button id="btn-export-zip" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-3 py-2 rounded-lg flex items-center gap-1.5">
+            <i data-lucide="archive" class="w-4 h-4"></i>
+            <span>ZIP</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- KPI Cards -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="bg-white rounded-xl border border-slate-200 p-4">
+          <p class="text-xs font-medium text-slate-500">Total Kegiatan</p>
+          <p id="kpi-total-logs" class="text-2xl font-bold text-slate-900 mt-1">0</p>
+          <p id="label-date-formatted" class="text-xs text-slate-500 mt-0.5 truncate">-</p>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 p-4">
+          <p class="text-xs font-medium text-slate-500">Sedang Dikerjakan</p>
+          <p id="kpi-in-progress" class="text-2xl font-bold text-amber-600 mt-1">0</p>
+          <p class="text-xs text-slate-500 mt-0.5">Perlu ditandai selesai</p>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 p-4">
+          <p class="text-xs font-medium text-slate-500">Bukti Dukung</p>
+          <p id="kpi-evidences" class="text-2xl font-bold text-emerald-600 mt-1">0</p>
+          <p class="text-xs text-slate-500 mt-0.5">Tersimpan di Drive</p>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 p-4">
+          <p class="text-xs font-medium text-slate-500">Tugas Aktif</p>
+          <p id="kpi-active-tasks" class="text-2xl font-bold text-blue-600 mt-1">0</p>
+          <p id="kpi-due-today" class="text-xs text-slate-500 mt-0.5">0 deadline hari ini</p>
+        </div>
+      </div>
+
+      <!-- Worklogs & Rekap Split -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-base font-bold text-slate-900">Daftar Kegiatan</h2>
+            <span id="worklog-count-pill" class="text-xs text-slate-500 font-medium">0 item</span>
+          </div>
+          <div id="worklog-list" class="space-y-3"></div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-base font-bold text-slate-900">Rekap Siap Salin</h2>
+            <select id="rekap-format" class="border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-700">
+              <option value="ekinerja">Format e-Kinerja</option>
+              <option value="ringkas">Format Ringkas</option>
+              <option value="tabel">Format Tabel</option>
+            </select>
+          </div>
+          <pre id="rekap-preview" class="flex-1 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-700 whitespace-pre-wrap overflow-auto max-h-96 font-mono"></pre>
+          <button id="btn-copy-rekap" class="mt-3 w-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold py-2.5 rounded-xl flex items-center justify-center gap-1.5">
+            <i data-lucide="copy" class="w-4 h-4"></i>
+            <span>Salin Rekap ke Clipboard</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: TUGAS & DEADLINE ==================== -->
+    <section id="tab-tasks" class="tab-panel hidden space-y-6">
+      <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <select id="task-status-filter" class="border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700">
+            <option value="Active">Aktif (Pending &amp; Proses)</option>
+            <option value="Pending">Pending</option>
+            <option value="In Progress">In Progress</option>
+            <option value="Selesai">Selesai</option>
+            <option value="All">Semua Status</option>
+          </select>
+          <select id="task-user-filter" class="border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700">
+            <option value="">Semua Pegawai</option>
+          </select>
+        </div>
+        <button id="btn-open-task-modal" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-3.5 py-2 rounded-lg flex items-center gap-1.5">
+          <i data-lucide="plus" class="w-4 h-4"></i>
+          <span>Tugas Baru</span>
+        </button>
+      </div>
+
+      <div id="task-list" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+    </section>
+
+    <!-- ==================== TAB 3: BOT, AI & GOOGLE CLOUD ==================== -->
+    <section id="tab-settings" class="tab-panel hidden space-y-6">
+      <!-- Status Overview -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" id="status-cards"></div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <!-- Telegram Webhook 24/7 -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+          <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+            <i data-lucide="send" class="w-4 h-4 text-blue-600"></i>
+            <span>Telegram Bot Webhook 24/7</span>
+          </h2>
+          <div class="text-xs text-slate-600 space-y-1 bg-slate-50 border border-slate-200 rounded-xl p-3">
+            <p><b>Webhook Aktif:</b> <span id="info-webhook-url" class="font-mono break-all">-</span></p>
+            <p><b>Pending Updates:</b> <span id="info-pending-updates">0</span></p>
+            <p><b>Pengingat Otomatis (WIB):</b> Briefing 08:00 • Deadline H-2 Jam (tiap 15 mnt) • Rekap 17:00</p>
+          </div>
+          <div>
+            <label for="set-chat-id" class="block text-xs font-semibold text-slate-700 mb-1">Chat ID Admin (untuk Test Reminder)</label>
+            <input id="set-chat-id" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" placeholder="Contoh: 123456789">
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button id="btn-setup-webhook" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-3.5 py-2 rounded-lg">
+              Aktifkan Webhook 24/7
+            </button>
+            <button id="btn-test-reminder" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold px-3.5 py-2 rounded-lg">
+              Kirim Test Notifikasi
+            </button>
+          </div>
+        </div>
+
+        <!-- Google Cloud Console OAuth2 -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+          <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+            <i data-lucide="cloud" class="w-4 h-4 text-emerald-600"></i>
+            <span>Google Cloud (Sheets &amp; Drive OAuth2)</span>
+          </h2>
+          <div class="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1">
+            <p><b>Redirect URI untuk Google Cloud Console:</b></p>
+            <code id="info-redirect-uri" class="block text-[11px] bg-white border border-slate-200 rounded px-2 py-1 break-all select-all">-</code>
+          </div>
+          <div class="grid grid-cols-1 gap-3">
+            <div>
+              <label for="set-sheet-id" class="block text-xs font-semibold text-slate-700 mb-1">Google Spreadsheet ID</label>
+              <input id="set-sheet-id" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono" placeholder="ID dari URL docs.google.com/spreadsheets/d/...">
+            </div>
+            <div>
+              <label for="set-folder-id" class="block text-xs font-semibold text-slate-700 mb-1">Google Drive Root Folder ID (opsional)</label>
+              <input id="set-folder-id" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono" placeholder="Kosongkan untuk auto-buat folder Laporan_Kerja">
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button id="btn-save-settings" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-3.5 py-2 rounded-lg">
+              Simpan Pengaturan
+            </button>
+            <button id="btn-connect-google" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3.5 py-2 rounded-lg">
+              Hubungkan Google Drive &amp; Sheets
+            </button>
+            <button id="btn-test-google" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold px-3.5 py-2 rounded-lg">
+              Test Koneksi
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Hybrid AI Classifier Live Tester -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+        <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+          <i data-lucide="sparkles" class="w-4 h-4 text-indigo-600"></i>
+          <span>Uji Deteksi Pesan Bot (Hybrid Gemini AI + Smart Parser)</span>
+        </h2>
+        <p class="text-xs text-slate-500">Coba ketik kalimat bebas seperti di Telegram untuk melihat hasil deteksi kategori (Sudah Selesai / Sedang Dikerjakan / Deadline / List Tugas).</p>
+        <div class="flex flex-col sm:flex-row gap-2">
+          <textarea id="ai-test-input" rows="2" class="flex-1 border border-slate-300 rounded-xl px-3 py-2 text-sm" placeholder="Contoh: Deadline verifikasi SPJ Jumat jam 15.00 dari Bu Kabid"></textarea>
+          <button id="btn-ai-test" class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-4 py-2 rounded-xl sm:self-start">
+            Uji Deteksi
+          </button>
+        </div>
+        <pre id="ai-test-output" class="hidden bg-slate-900 text-slate-100 rounded-xl p-3 text-xs overflow-auto max-h-60 font-mono"></pre>
+      </div>
+
+      <!-- Users List -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-base font-bold text-slate-900">Pegawai Terdaftar (Multi-User)</h2>
+          <form id="add-user-form" class="flex gap-2">
+            <input id="new-user-name" type="text" required placeholder="Tambah pegawai manual..." class="border border-slate-300 rounded-lg px-3 py-1.5 text-xs">
+            <button type="submit" class="bg-blue-600 text-white text-xs font-semibold px-3 py-1.5 rounded-lg">Tambah</button>
+          </form>
+        </div>
+        <div id="users-list" class="divide-y divide-slate-100 text-sm"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal: Add/Edit Worklog -->
+  <div id="worklog-modal" class="hidden fixed inset-0 z-40 bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-5 shadow-xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 id="worklog-modal-title" class="text-base font-bold text-slate-900">Catat Kegiatan</h3>
+        <button data-close="worklog-modal" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form id="worklog-form" class="space-y-3 text-sm">
+        <input type="hidden" id="wl-id">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Tanggal</label>
+            <input id="wl-date" type="date" required class="w-full border border-slate-300 rounded-lg px-3 py-2">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Pegawai</label>
+            <input id="wl-user" type="text" list="users-datalist" class="w-full border border-slate-300 rounded-lg px-3 py-2" placeholder="Nama pegawai">
+          </div>
+        </div>
+        <div class="grid grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Jam Mulai</label>
+            <input id="wl-start" type="time" class="w-full border border-slate-300 rounded-lg px-3 py-2">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Jam Selesai</label>
+            <input id="wl-end" type="time" class="w-full border border-slate-300 rounded-lg px-3 py-2">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Status</label>
+            <select id="wl-status" class="w-full border border-slate-300 rounded-lg px-3 py-2">
+              <option value="Selesai">Selesai</option>
+              <option value="Sedang Dikerjakan">Sedang Dikerjakan</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Uraian Kegiatan *</label>
+          <textarea id="wl-activity" rows="2" required class="w-full border border-slate-300 rounded-lg px-3 py-2"></textarea>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Output / Hasil</label>
+            <input id="wl-output" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Pemberi Tugas</label>
+            <input id="wl-assigned" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2">
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Kendala / Catatan</label>
+          <input id="wl-obstacles" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2">
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" data-close="worklog-modal" class="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100">Batal</button>
+          <button type="submit" class="px-4 py-2 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white">Simpan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Add/Edit Task -->
+  <div id="task-modal" class="hidden fixed inset-0 z-40 bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-5 shadow-xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 id="task-modal-title" class="text-base font-bold text-slate-900">Tugas Baru</h3>
+        <button data-close="task-modal" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form id="task-form" class="space-y-3 text-sm">
+        <input type="hidden" id="task-id">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Judul Tugas *</label>
+          <input id="task-title" type="text" required class="w-full border border-slate-300 rounded-lg px-3 py-2">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Deskripsi</label>
+          <textarea id="task-desc" rows="2" class="w-full border border-slate-300 rounded-lg px-3 py-2"></textarea>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Deadline</label>
+            <input id="task-deadline" type="datetime-local" class="w-full border border-slate-300 rounded-lg px-3 py-2">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Prioritas</label>
+            <select id="task-priority" class="w-full border border-slate-300 rounded-lg px-3 py-2">
+              <option value="Sedang">Sedang</option>
+              <option value="Tinggi">Tinggi</option>
+              <option value="Rendah">Rendah</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Pegawai</label>
+            <input id="task-user" type="text" list="users-datalist" class="w-full border border-slate-300 rounded-lg px-3 py-2">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Pemberi Tugas</label>
+            <input id="task-from" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2">
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" data-close="task-modal" class="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100">Batal</button>
+          <button type="submit" class="px-4 py-2 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white">Simpan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Upload Evidence -->
+  <div id="evidence-modal" class="hidden fixed inset-0 z-40 bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-slate-900">Unggah Bukti Dukung ke Drive</h3>
+        <button data-close="evidence-modal" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form id="evidence-form" class="space-y-3 text-sm">
+        <input type="hidden" id="ev-worklog-id">
+        <input type="hidden" id="ev-user-name">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Pilih File (Foto / PDF / Dokumen) *</label>
+          <input id="ev-file" type="file" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Keterangan</label>
+          <input id="ev-caption" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2" placeholder="Opsional">
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" data-close="evidence-modal" class="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100">Batal</button>
+          <button type="submit" class="px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white">Unggah</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <datalist id="users-datalist"></datalist>
+
+  <script src="/app.js"></script>
+</body>
+</html>
