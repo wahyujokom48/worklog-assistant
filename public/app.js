@@ -2,6 +2,8 @@ const state = {
   users: [],
   worklogs: [],
   tasks: [],
+  activeTab: "daily",
+  lastRefreshAt: 0,
   selectedDate: new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" }),
 };
 
@@ -43,6 +45,7 @@ async function api(url, options = {}) {
 // ----------------- Navigation -----------------
 
 function switchTab(tabName) {
+  state.activeTab = tabName;
   document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
   const target = $(`tab-${tabName}`);
   if (target) target.classList.remove("hidden");
@@ -449,6 +452,11 @@ function bindEvents() {
     }
   });
 
+  $("btn-manual-refresh").addEventListener("click", async () => {
+    await refreshActiveView(true);
+    showToast("Data berhasil disinkronkan.", "success");
+  });
+
   $("btn-logout").addEventListener("click", async () => {
     await fetch("/api/auth/logout", { method: "POST" });
     location.reload();
@@ -660,9 +668,30 @@ function bindEvents() {
   });
 }
 
+function isAnyModalOpen() {
+  return ["worklog-modal", "task-modal", "evidence-modal", "login-screen"].some(
+    (id) => !$(id).classList.contains("hidden")
+  );
+}
+
+async function refreshActiveView(force = false) {
+  if (!force && (document.visibilityState !== "visible" || isAnyModalOpen())) return;
+  if (!force && state.activeTab === "settings") return;
+  state.lastRefreshAt = Date.now();
+  try {
+    const jobs = [loadStats(), loadUsers()];
+    if (state.activeTab === "tasks") jobs.push(loadTasks());
+    else if (state.activeTab === "daily") jobs.push(loadDailyLogs());
+    await Promise.all(jobs);
+  } catch {
+    // Silent retry on next interval
+  }
+}
+
 async function bootstrapApp() {
   $("selected-date").value = state.selectedDate;
   await Promise.all([loadStats(), loadUsers(), loadDailyLogs()]);
+  state.lastRefreshAt = Date.now();
 
   const params = new URLSearchParams(location.search);
   if (params.get("tab") === "settings") switchTab("settings");
@@ -670,6 +699,14 @@ async function bootstrapApp() {
     showToast("Google Drive & Sheets berhasil dihubungkan via OAuth2!", "success");
     history.replaceState({}, "", "/");
   }
+
+  // Lightweight auto-refresh every 45s while tab is visible and no modal is open
+  setInterval(() => refreshActiveView(false), 45_000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && Date.now() - state.lastRefreshAt >= 15_000) {
+      refreshActiveView(false);
+    }
+  });
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
